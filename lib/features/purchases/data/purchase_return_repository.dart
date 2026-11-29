@@ -622,6 +622,12 @@ class PurchaseReturnRepository {
         whereArgs: [returnId],
         orderBy: 'id ASC',
       );
+      final packageAllocations = await txn.query(
+        'purchase_return_package_allocations',
+        where: 'return_id = ?',
+        whereArgs: [returnId],
+        orderBy: 'id ASC',
+      );
       final returnItems = await txn.query(
         'purchase_return_items',
         where: 'purchase_return_id = ?',
@@ -633,6 +639,16 @@ class PurchaseReturnRepository {
         if (itemId != null) returnItemById[itemId] = item;
       }
       final allocationByItem = <int, int>{};
+      final packageAllocationByItem = <int, int>{};
+      for (final allocation in packageAllocations) {
+        final itemId = (allocation['return_item_id'] as num?)?.toInt();
+        final quantity = (allocation['quantity'] as num?)?.toInt() ?? 0;
+        final containerId = (allocation['container_id'] as num?)?.toInt();
+        if (itemId == null || containerId == null || quantity <= 0 || !returnItemById.containsKey(itemId)) {
+          throw StateError('Alokasi wadah retur tidak valid. Pembatalan dihentikan.');
+        }
+        packageAllocationByItem[itemId] = (packageAllocationByItem[itemId] ?? 0) + quantity;
+      }
       for (final allocation in allocations) {
         final itemId = (allocation['return_item_id'] as num?)?.toInt();
         final batchId = (allocation['batch_id'] as num?)?.toInt();
@@ -737,6 +753,16 @@ class PurchaseReturnRepository {
                     restoreByProduct.containsKey(productId)));
         final allocatedQuantity =
             itemId == null ? 0 : (allocationByItem[itemId] ?? 0);
+        final packageAllocatedQuantity = itemId == null ? 0 : (packageAllocationByItem[itemId] ?? 0);
+        final productRows = productId == null ? <Map<String, Object?>>[] : await txn.query(
+          'products', columns: ['package_tracking_enabled'], where: 'id = ?', whereArgs: [productId], limit: 1);
+        final packageTracked = productRows.isNotEmpty && (productRows.first['package_tracking_enabled'] as num?)?.toInt() == 1;
+        if (packageTracked && packageAllocatedQuantity != expected) {
+          throw StateError('Alokasi wadah retur tidak lengkap. Pembatalan dihentikan untuk menjaga stok fisik.');
+        }
+        if (!packageTracked && packageAllocatedQuantity > 0) {
+          throw StateError('Alokasi wadah ditemukan untuk produk tanpa pelacakan kemasan. Pembatalan dihentikan.');
+        }
         if (stockWasDeducted && allocatedQuantity != expected) {
           throw StateError(
             'Alokasi batch retur tidak lengkap. Pembatalan otomatis dihentikan untuk menjaga stok.',
@@ -753,6 +779,33 @@ class PurchaseReturnRepository {
           'Retur ini dibuat sebelum pencatatan alokasi batch tersedia. Pembatalan otomatis tidak aman; stok perlu diaudit terlebih dahulu.',
         );
       }
+      for (final allocation in packageAllocations) {
+        final containerId = (allocation['container_id'] as num).toInt();
+        final expectedQuantity = (allocation['expected_quantity_remaining'] as num).toInt();
+        final expectedStatus = allocation['expected_status']?.toString();
+        final containers = await txn.query('product_package_containers', where: 'id = ?', whereArgs: [containerId], limit: 1);
+        if (containers.isEmpty || (containers.first['quantity_remaining'] as num?)?.toInt() != expectedQuantity || containers.first['status']?.toString() != expectedStatus) {
+          throw StateError('Wadah retur sudah berubah setelah retur dibuat. Pembatalan ditolak agar tidak mengembalikan stok dua kali.');
+        }
+      }
+      for (final allocation in packageAllocations) {
+        final containerId = (allocation['container_id'] as num).toInt();
+        final previousQuantity = (allocation['previous_quantity_remaining'] as num).toInt();
+        final previousStatus = allocation['previous_status']?.toString();
+        final container = (await txn.query('product_package_containers', where: 'id = ?', whereArgs: [containerId], limit: 1)).first;
+        final productId = (container['product_id'] as num).toInt();
+        final before = (container['quantity_remaining'] as num).toInt();
+        await txn.update('product_package_containers', {'quantity_remaining': previousQuantity, 'status': previousStatus}, where: 'id = ?', whereArgs: [containerId]);
+        await txn.insert('product_package_events', {
+          'product_id': productId, 'container_id': containerId,
+          'event_type': 'purchase_return_cancelled',
+          'quantity': (allocation['quantity'] as num).toInt(),
+          'stock_before': before, 'stock_after': previousQuantity,
+          'reference_type': 'purchase_return_cancel', 'reference_id': returnId,
+          'notes': 'Pemulihan wadah karena pembatalan retur: $note',
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      }
       for (final entry in restoreByProduct.entries) {
         final products = await txn.query(
           'products',
@@ -762,9 +815,6 @@ class PurchaseReturnRepository {
           limit: 1,
         );
         if (products.isEmpty) throw StateError('Produk retur tidak ditemukan.');
-        if ((products.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
-          throw StateError('Pembatalan retur untuk produk dengan pelacakan kemasan belum didukung. Audit wadah fisik terlebih dahulu.');
-        }
         final before = (products.first['stock'] as num?)?.toInt() ?? 0;
         final after = before + entry.value;
         await txn.update('products', {
