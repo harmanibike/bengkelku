@@ -470,8 +470,13 @@ class ProductRepository {
     }
     final db = await _db;
     return db.transaction((txn) async {
-      final parent = await txn.query('products', columns: ['name'], where: 'id = ? AND is_active = 1', whereArgs: [productId], limit: 1);
+      final parent = await txn.query('products',
+        columns: ['name', 'package_tracking_enabled'],
+        where: 'id = ? AND is_active = 1', whereArgs: [productId], limit: 1);
       if (parent.isEmpty) throw StateError('Produk induk tidak ditemukan atau nonaktif.');
+      if ((parent.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+        throw StateError('Varian stok tidak dapat ditambahkan selama pelacakan kemasan aktif. Nonaktifkan pelacakan kemasan melalui prosedur rekonsiliasi terlebih dahulu.');
+      }
       await _ensureVariantIdentifiersAvailable(txn, sku: _nullable(sku), barcode: _nullable(barcode));
       final id = await txn.insert('product_variants', {
         'product_id': productId,
