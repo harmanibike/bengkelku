@@ -2171,7 +2171,7 @@ void main() {
       returnedValues.add((returnRow['total_amount'] as num).toInt());
     }
 
-    expect(returnedValues, [9999, 9999, 10000]);
+    expect(returnedValues, [9999, 10000, 9999]);
     expect(returnedValues.reduce((sum, value) => sum + value), 29998);
   });
 
