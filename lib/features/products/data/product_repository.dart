@@ -276,8 +276,7 @@ class ProductRepository {
       if (packageTracked && isStockIn) {
         if ((sealedPackageCount ?? -1) < 0 ||
             (looseQuantity ?? -1) < 0 ||
-            (looseQuantity ?? -1) >= packageSize ||
-            adjustedQuantity <= 0 ||
+                        adjustedQuantity <= 0 ||
             adjustedQuantity != quantity) {
           throw ArgumentError('Jumlah masuk harus sama dengan (kemasan utuh × isi per kemasan) + barang lepas; barang lepas harus kurang dari satu kemasan.');
         }
@@ -305,20 +304,23 @@ class ProductRepository {
               'notes': _nullable(notes), 'created_at': nowForContainers,
             });
           }
-          if ((looseQuantity ?? 0) > 0) {
+          var looseRemaining = looseQuantity ?? 0;
+          while (looseRemaining > 0) {
+            final quantityInContainer = looseRemaining < packageSize ? looseRemaining : packageSize;
             final containerId = await txn.insert('product_package_containers', {
               'product_id': productId, 'package_size': packageSize,
-              'quantity_remaining': looseQuantity, 'status': 'open',
+              'quantity_remaining': quantityInContainer, 'status': 'open',
               'opened_at': nowForContainers, 'created_at': nowForContainers,
               'updated_at': nowForContainers,
             });
             await txn.insert('product_package_events', {
               'product_id': productId, 'container_id': containerId,
-              'event_type': 'manual_adjustment_in_loose', 'quantity': looseQuantity,
+              'event_type': 'manual_adjustment_in_loose', 'quantity': quantityInContainer,
               'stock_before': before, 'stock_after': after,
               'reference_type': 'manual_adjustment', 'reference_id': productId,
               'notes': _nullable(notes), 'created_at': nowForContainers,
             });
+            looseRemaining -= quantityInContainer;
           }
         }
         await txn.insert('inventory_cost_batches', {
