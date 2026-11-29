@@ -431,8 +431,10 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                                           ),
                                           onChanged: (value) {
                                             final sealed = int.tryParse(value) ?? 0;
-                                            packageBreakdowns[id] = {'sealedPackages': sealed, 'looseQuantity': looseCurrent};
-                                            quantities[id] = sealed * packageSize + looseCurrent;
+                                            setDialogState(() {
+                                              packageBreakdowns[id] = {'sealedPackages': sealed, 'looseQuantity': looseCurrent};
+                                              quantities[id] = sealed * packageSize + looseCurrent;
+                                            });
                                           },
                                         ),
                                       ),
@@ -450,8 +452,10 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                                           ),
                                           onChanged: (value) {
                                             final loose = int.tryParse(value) ?? 0;
-                                            packageBreakdowns[id] = {'sealedPackages': sealedCurrent, 'looseQuantity': loose};
-                                            quantities[id] = sealedCurrent * packageSize + loose;
+                                            setDialogState(() {
+                                              packageBreakdowns[id] = {'sealedPackages': sealedCurrent, 'looseQuantity': loose};
+                                              quantities[id] = sealedCurrent * packageSize + loose;
+                                            });
                                           },
                                         ),
                                       ),
