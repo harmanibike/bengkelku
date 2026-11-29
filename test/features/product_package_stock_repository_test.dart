@@ -10,6 +10,7 @@ import 'package:bengkelku_pos/core/auth/auth_session.dart';
 import 'package:bengkelku_pos/core/database/app_database.dart';
 import 'package:bengkelku_pos/features/products/data/product_package_stock_repository.dart';
 import 'package:bengkelku_pos/features/sales/data/sale_repository.dart';
+import 'package:bengkelku_pos/features/sales/data/sale_return_repository.dart';
 
 void main() {
   late Directory testDirectory;
@@ -164,6 +165,50 @@ void main() {
     expect(summary['physical_quantity'], 782);
     expect(summary['is_reconciled'], isTrue);
     expect(await db.query('product_package_allocations'), hasLength(1));
+  });
+
+
+  test('partial sale return restores quantity to its original open package', () async {
+    final productId = await createProduct(stock: 792);
+    final packageRepository = ProductPackageStockRepository();
+    await packageRepository.activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 5,
+      openedPackageQuantity: 72,
+      confirmPhysicalCount: true,
+    );
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-SALE-RETURN',
+      'quantity_received': 792,
+      'quantity_remaining': 792,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+    final saleId = await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 10, 'unit_price': 5000}],
+      paid: 50000,
+    );
+    final saleItem = (await db.query('sale_items',
+      where: 'sale_id = ?', whereArgs: [saleId], limit: 1)).single;
+
+    await SaleReturnRepository().createReturn(
+      saleId: saleId,
+      items: [{'sale_item_id': saleItem['id'], 'quantity': 2}],
+      refundAmount: 10000,
+    );
+
+    final summary = await packageRepository.getSummary(productId);
+    expect(summary['opened_package_quantity'], 64);
+    expect(summary['physical_quantity'], 784);
+    expect(summary['is_reconciled'], isTrue);
+    final allocation = (await db.query('product_package_allocations')).single;
+    expect(allocation['returned_quantity'], 2);
+    expect(await db.query('sale_return_package_allocations'), hasLength(1));
   });
 
   test('sale opens next sealed package automatically and cancellation restores it', () async {
