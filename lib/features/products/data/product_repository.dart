@@ -687,7 +687,7 @@ class ProductRepository {
     }
     return db.rawQuery('''
       SELECT pe.*, p.name AS product_name, p.sku AS product_sku,
-        p.unit AS product_unit, c.package_size,
+        CASE WHEN p.package_tracking_enabled=1 THEN COALESCE(p.base_unit_name,p.unit) ELSE p.unit END AS product_unit, c.package_size,
         c.status AS current_container_status
       FROM product_package_events pe
       JOIN products p ON p.id = pe.product_id
