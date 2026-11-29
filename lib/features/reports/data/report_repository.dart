@@ -481,7 +481,8 @@ class ReportRepository {
           COALESCE(p.sku, '') AS sku,
           p.name AS product_name,
           COALESCE(p.category, 'Lainnya') AS category,
-          p.unit AS unit,
+          CASE WHEN p.package_tracking_enabled = 1
+            THEN COALESCE(p.base_unit_name, p.unit) ELSE p.unit END AS unit,
           p.stock AS stock,
           p.purchase_price AS fallback_unit_cost,
           CASE
@@ -489,7 +490,12 @@ class ReportRepository {
               THEN COALESCE(b.batch_value, 0) + (p.stock - COALESCE(b.batch_qty, 0)) * p.purchase_price
             ELSE COALESCE(b.batch_value, 0)
           END AS cost_value,
-          p.stock * p.selling_price AS selling_value
+          p.stock * p.selling_price AS selling_value,
+          COALESCE(p.package_tracking_enabled, 0) AS package_tracking_enabled,
+          COALESCE(pc.sealed_count, 0) AS sealed_package_count,
+          COALESCE(pc.opened_quantity, 0) AS opened_package_quantity,
+          COALESCE(p.package_size, 0) AS package_size,
+          COALESCE(p.package_unit_name, '') AS package_unit_name
         FROM products p
         LEFT JOIN (
           SELECT product_id, SUM(quantity_remaining) AS batch_qty,
@@ -498,6 +504,13 @@ class ReportRepository {
           WHERE quantity_remaining > 0 AND variant_id IS NULL
           GROUP BY product_id
         ) b ON b.product_id = p.id
+        LEFT JOIN (
+          SELECT product_id,
+            SUM(CASE WHEN status = 'sealed' THEN 1 ELSE 0 END) AS sealed_count,
+            SUM(CASE WHEN status = 'open' THEN quantity_remaining ELSE 0 END) AS opened_quantity
+          FROM product_package_containers
+          GROUP BY product_id
+        ) pc ON pc.product_id = p.id
         WHERE p.is_active = 1 AND p.track_stock = 1
 
         UNION ALL
@@ -517,7 +530,12 @@ class ReportRepository {
               THEN COALESCE(b.batch_value, 0) + (v.stock - COALESCE(b.batch_qty, 0)) * v.purchase_price
             ELSE COALESCE(b.batch_value, 0)
           END AS cost_value,
-          v.stock * v.selling_price AS selling_value
+          v.stock * v.selling_price AS selling_value,
+          0 AS package_tracking_enabled,
+          0 AS sealed_package_count,
+          0 AS opened_package_quantity,
+          0 AS package_size,
+          '' AS package_unit_name
         FROM product_variants v
         JOIN products p ON p.id = v.product_id
         LEFT JOIN (
