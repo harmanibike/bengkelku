@@ -149,13 +149,13 @@ class _StockMovementPageState extends State<StockMovementPage> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final row = rows[index];
+                      final isPackage = _historyMode == 'packages';
                       final incoming = row['movement_type']?.toString() == 'in';
                       final qty = (row['quantity'] as num?)?.toInt() ?? 0;
                       final before = (row['stock_before'] as num?)?.toInt() ?? 0;
                       final after = (row['stock_after'] as num?)?.toInt() ?? 0;
                       final unit = row['product_unit']?.toString() ?? 'pcs';
                       final notes = row['notes']?.toString();
-                      final isPackage = _historyMode == 'packages';
                       final incoming = row['movement_type']?.toString() == 'in';
                       final qty = (row['quantity'] as num?)?.toInt() ?? 0;
                       final before = (row['stock_before'] as num?)?.toInt() ?? 0;
@@ -207,8 +207,8 @@ class _StockMovementPageState extends State<StockMovementPage> {
               },
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: Text(_historyMode == 'packages' ? 'Maksimal 300 aktivitas kemasan terbaru. Status wadah menunjukkan kondisi saat ini.' : 'Menampilkan maksimal 300 pergerakan stok terbaru.', style: TextStyle(fontSize: 10, color: Colors.grey)),
           ),
         ],
