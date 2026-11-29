@@ -130,7 +130,7 @@ class ReceiptLayout extends StatelessWidget {
             if (settings.showLogo && logo.isNotEmpty && File(logo).existsSync())
               SizedBox(width: width * .24, height: 52, child: Image.file(File(logo), fit: BoxFit.contain))
             else
-              SizedBox(width: width * .24, child: const Icon(Icons.pedal_bike, size: 38, color: Colors.black)),
+              SizedBox(width: width * .24, height: 52),
             const SizedBox(width: 6),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
