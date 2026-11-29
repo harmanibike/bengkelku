@@ -404,4 +404,40 @@ void main() {
       whereArgs: [productId]), hasLength(1));
   });
 
+
+  test('deleting an unpaid dummy sale restores and removes package allocations', () async {
+    final productId = await createProduct(stock: 144);
+    final packageRepository = ProductPackageStockRepository();
+    await packageRepository.activate(
+      productId: productId,
+      packageUnitName: 'bungkus',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-DUMMY-DELETE',
+      'quantity_received': 144,
+      'quantity_remaining': 144,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+    final saleId = await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 10, 'unit_price': 5000}],
+      paid: 0,
+    );
+    await SaleRepository().deleteDummySale(saleId);
+
+    final summary = await packageRepository.getSummary(productId);
+    expect(summary['sealed_package_count'], 1);
+    expect(summary['physical_quantity'], 144);
+    expect(summary['is_reconciled'], isTrue);
+    expect(await db.query('product_package_allocations'), isEmpty);
+    expect(await db.query('sale_items'), isEmpty);
+  });
+
 }
