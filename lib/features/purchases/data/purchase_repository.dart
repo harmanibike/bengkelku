@@ -620,6 +620,22 @@ class PurchaseRepository {
       throw StateError('Faktur memiliki arsip nota dan tidak dapat dihapus.');
     }
 
+    // Riwayat alokasi sparepart servis tetap dipertahankan walaupun servis
+    // dibatalkan. Jangan menghapus batch pembelian yang masih dirujuk riwayat itu.
+    final serviceAllocations = await db.rawQuery('''
+      SELECT spa.id
+      FROM service_part_allocations spa
+      JOIN inventory_cost_batches b ON b.id = spa.batch_id
+      WHERE b.purchase_id = ?
+      LIMIT 1
+    ''', [purchaseId]);
+    if (serviceAllocations.isNotEmpty) {
+      throw StateError(
+        'Batch faktur memiliki riwayat pemakaian sparepart servis. '
+        'Faktur tidak dapat dihapus agar riwayat servis tetap utuh.',
+      );
+    }
+
     // Reuse the audited stock reversal: it rejects used batches, payments,
     // incomplete stock movement records and any stock inconsistency.
     if (purchase['status']?.toString() != 'cancelled') {
@@ -641,6 +657,19 @@ class PurchaseRepository {
         where: "reference_id = ? AND reference_type IN ('purchase', 'purchase_payment')",
         whereArgs: [purchaseId], limit: 1);
       if (cash.isNotEmpty) throw StateError('Catatan kas terkait ditemukan; faktur tidak dihapus.');
+
+      final serviceAllocations = await txn.rawQuery('''
+        SELECT spa.id
+        FROM service_part_allocations spa
+        JOIN inventory_cost_batches b ON b.id = spa.batch_id
+        WHERE b.purchase_id = ?
+        LIMIT 1
+      ''', [purchaseId]);
+      if (serviceAllocations.isNotEmpty) {
+        throw StateError(
+          'Batch faktur masih dirujuk riwayat sparepart servis; faktur tidak dihapus.',
+        );
+      }
 
       final batches = await txn.query('inventory_cost_batches',
         columns: ['id'], where: 'purchase_id = ?', whereArgs: [purchaseId]);
