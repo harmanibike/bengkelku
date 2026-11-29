@@ -825,6 +825,11 @@ class SaleRepository {
         where: "reference_type = 'sale' AND reference_id = ? AND movement_type = 'out'",
         whereArgs: [id], orderBy: 'id ASC');
 
+      // Pulihkan ledger kemasan sebelum menghapus transaksi dummy.
+      await ProductPackageAllocationRepository.restoreSaleAllocations(
+        txn, saleId: id, createdAt: DateTime.now().toIso8601String(),
+      );
+
       // Jangan menghapus transaksi bila catatan stok wajib untuk barang
       // terlacak tidak lengkap; stok tidak boleh dipulihkan dengan perkiraan.
       final saleItems = await txn.query('sale_items',
@@ -899,6 +904,7 @@ class SaleRepository {
       await txn.delete('stock_movements',
         where: "reference_type = 'sale' AND reference_id = ?", whereArgs: [id]);
       await txn.delete('sale_batch_allocations', where: 'sale_id = ?', whereArgs: [id]);
+      await txn.delete('product_package_allocations', where: 'sale_id = ?', whereArgs: [id]);
       await txn.delete('sale_items', where: 'sale_id = ?', whereArgs: [id]);
       final count = await txn.delete('sales', where: 'id = ?', whereArgs: [id]);
       await ActivityLogRepository.record(
@@ -950,6 +956,7 @@ class SaleRepository {
       await txn.delete('stock_movements',
         where: "reference_id = ? AND reference_type IN ('sale', 'sale_cancel')", whereArgs: [id]);
       await txn.delete('sale_batch_allocations', where: 'sale_id = ?', whereArgs: [id]);
+      await txn.delete('product_package_allocations', where: 'sale_id = ?', whereArgs: [id]);
       final count = await txn.delete('sales', where: 'id = ?', whereArgs: [id]);
       await ActivityLogRepository.record(
         txn,
