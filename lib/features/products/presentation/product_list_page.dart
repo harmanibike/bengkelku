@@ -13,6 +13,7 @@ import 'package:unified_esc_pos_printer/unified_esc_pos_printer.dart';
 import '../../../core/formatters/currency_input_formatter.dart';
 import '../../../core/widgets/app_photo_preview.dart';
 import '../data/product_repository.dart';
+import '../data/product_package_stock_repository.dart';
 import '../data/product_import_service.dart';
 import '../../purchases/presentation/purchase_cost_settings_page.dart';
 import '../../settings/data/receipt_settings_repository.dart';
@@ -594,6 +595,112 @@ class _ProductListPageState extends State<ProductListPage> {
     }
   }
 
+
+  Future<void> _configurePackageTracking(Map<String, Object?> product) async {
+    final productId = product['id'] as int;
+    final enabled = (product['package_tracking_enabled'] as num?)?.toInt() == 1;
+    final repository = ProductPackageStockRepository();
+    if (enabled) {
+      try {
+        final summary = await repository.getSummary(productId);
+        if (!mounted) return;
+        final sealed = (summary['sealed_package_count'] as num?)?.toInt() ?? 0;
+        final opened = (summary['opened_package_quantity'] as num?)?.toInt() ?? 0;
+        final unit = summary['package_unit_name']?.toString() ?? 'kemasan';
+        final base = summary['base_unit_name']?.toString() ?? 'unit';
+        final physical = (summary['physical_quantity'] as num?)?.toInt() ?? 0;
+        final stock = (summary['stock'] as num?)?.toInt() ?? 0;
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Stok kemasan • ${product['name']}'),
+            content: Text(
+              '$sealed $unit utuh\n$opened $base dalam kemasan terbuka\nTotal fisik: $physical $base\nStok sistem: $stock $base\n\nStatus: ${summary['is_reconciled'] == true ? 'Sesuai' : 'Tidak sesuai'}',
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup'))],
+          ),
+        );
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal membaca stok kemasan: $error')));
+      }
+      return;
+    }
+
+    final packageName = TextEditingController();
+    final packageSize = TextEditingController();
+    final baseName = TextEditingController(text: product['unit']?.toString() ?? 'pcs');
+    final sealedCount = TextEditingController(text: '0');
+    final openedQuantity = TextEditingController(text: '0');
+    var confirmed = false;
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: Text('Aktifkan stok kemasan • ${product['name']}'),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Stok sistem saat ini: ${product['stock'] ?? 0} ${product['unit'] ?? 'pcs'}. Masukkan jumlah fisik sebenarnya. Pelacakan hanya aktif setelah jumlahnya cocok persis.'),
+                    const SizedBox(height: 12),
+                    TextField(controller: packageName, decoration: const InputDecoration(labelText: 'Nama kemasan (contoh: gross/pak)', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    TextField(controller: packageSize, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Isi per kemasan (satuan dasar)', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    TextField(controller: baseName, decoration: const InputDecoration(labelText: 'Nama satuan dasar', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    TextField(controller: sealedCount, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Jumlah kemasan utuh', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    TextField(controller: openedQuantity, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Isi kemasan yang sudah terbuka', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: confirmed,
+                      onChanged: (value) => setDialogState(() => confirmed = value ?? false),
+                      title: const Text('Saya sudah menghitung stok fisik secara langsung dan menyatakan jumlah di atas benar.', style: TextStyle(fontSize: 12)),
+                      controlAffinity: ListTileControlAffinity.leading,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Batal')),
+              FilledButton(
+                onPressed: confirmed ? () => Navigator.pop(dialogContext, true) : null,
+                child: const Text('Aktifkan pelacakan'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (saved != true || !mounted) return;
+      await repository.activate(
+        productId: productId,
+        packageUnitName: packageName.text,
+        packageSize: int.tryParse(packageSize.text) ?? 0,
+        baseUnitName: baseName.text,
+        sealedPackageCount: int.tryParse(sealedCount.text) ?? -1,
+        openedPackageQuantity: int.tryParse(openedQuantity.text) ?? -1,
+        confirmPhysicalCount: confirmed,
+      );
+      if (!mounted) return;
+      _refresh();
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pelacakan stok kemasan berhasil diaktifkan.')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Pelacakan kemasan tidak diaktifkan: $error')));
+    } finally {
+      for (final controller in [packageName, packageSize, baseName, sealedCount, openedQuantity]) {
+        controller.dispose();
+      }
+    }
+  }
+
   Future<void> _adjustStock(Map<String, Object?> product) async {
     final quantity = TextEditingController();
     final notes = TextEditingController();
@@ -1072,6 +1179,9 @@ class _ProductListPageState extends State<ProductListPage> {
                     if (value == 'stock') {
                       _adjustStock(product);
                     }
+                    if (value == 'packages') {
+                      _configurePackageTracking(product);
+                    }
                     if (value == 'history') {
                       _showHistory(product);
                     }
@@ -1086,7 +1196,9 @@ class _ProductListPageState extends State<ProductListPage> {
                     const PopupMenuItem(value: 'variants', child: Text('Kelola varian')),
                     const PopupMenuItem(value: 'copy', child: Text('Salin produk + varian')),
                     const PopupMenuItem(value: 'edit', child: Text('Edit produk')),
-                    if (tracked && active) const PopupMenuItem(value: 'stock', child: Text('Stok masuk/keluar')),
+                    if (tracked && active) const PopupMenuItem(value: 'packages', child: Text('Stok kemasan: lihat/aktifkan')),
+                    if (tracked && active && (product['package_tracking_enabled'] as num?)?.toInt() != 1)
+                      const PopupMenuItem(value: 'stock', child: Text('Stok masuk/keluar')),
                     const PopupMenuItem(value: 'history', child: Text('Riwayat stok')),
                     if (tracked) const PopupMenuItem(value: 'batches', child: Text('Riwayat harga per batch')),
                     if (active) const PopupMenuItem(value: 'deactivate', child: Text('Nonaktifkan')),
