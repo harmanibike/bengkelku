@@ -424,7 +424,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                                           initialValue: sealedCurrent == 0 ? '' : sealedCurrent.toString(),
                                           keyboardType: TextInputType.number,
                                           decoration: InputDecoration(
-                                            labelText: 'Utuh (\${item['package_unit_name'] ?? 'kemasan'})',
+                                            labelText: 'Utuh (${item['package_unit_name'] ?? 'kemasan'})',
                                             helperText: 'Isi $packageSize',
                                             isDense: true,
                                             border: const OutlineInputBorder(),
@@ -443,7 +443,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                                           initialValue: looseCurrent == 0 ? '' : looseCurrent.toString(),
                                           keyboardType: TextInputType.number,
                                           decoration: InputDecoration(
-                                            labelText: 'Lepas (\${item['base_unit_name'] ?? 'pcs'})',
+                                            labelText: 'Lepas (${item['base_unit_name'] ?? 'pcs'})',
                                             helperText: 'Maks. $looseAvailable',
                                             isDense: true,
                                             border: const OutlineInputBorder(),
@@ -457,7 +457,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                                       ),
                                     ],
                                   ),
-                                  Text('Total retur: $current \${item['base_unit_name'] ?? 'pcs'}',
+                                  Text('Total retur: $current ${item['base_unit_name'] ?? 'pcs'}',
                                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
                                 ] else
                                   Align(
