@@ -22,7 +22,14 @@ class PurchaseRepository {
   Future<List<Map<String, Object?>>> getPurchaseItems(int purchaseId) async {
     AuthSession.instance.requireAdmin('Fitur pembelian hanya dapat diakses Admin.');
     final db = await _db;
-    return db.query('purchase_items', where: 'purchase_id = ?', whereArgs: [purchaseId], orderBy: 'id ASC');
+    return db.rawQuery('''
+      SELECT pi.*, p.package_tracking_enabled, p.package_unit_name,
+        p.package_size, p.base_unit_name
+      FROM purchase_items pi
+      LEFT JOIN products p ON p.id = pi.product_id
+      WHERE pi.purchase_id = ?
+      ORDER BY pi.id ASC
+    ''', [purchaseId]);
   }
 
   Future<List<Map<String, Object?>>> getPurchasePayments(int purchaseId) async {
