@@ -2125,6 +2125,56 @@ void main() {
     expect(expense['amount'], 40000);
   });
 
+  test('purchase return prorates line discount across partial returns', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Diskon Retur'});
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'INV-RETUR-DISKON-BERTAHAP',
+      supplierId: supplierId,
+      items: [
+        {
+          'product_id': null,
+          'product_name': 'Barang Diskon',
+          'quantity': 3,
+          'unit_cost': 10000,
+          'discount': 2,
+        },
+      ],
+    );
+    final purchaseItem = (await db.query(
+      'purchase_items',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+      limit: 1,
+    )).single;
+    expect(purchaseItem['subtotal'], 29998);
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {purchaseItem['id'] as int: 3},
+    );
+
+    final returns = PurchaseReturnRepository();
+    final returnedValues = <int>[];
+    for (var index = 0; index < 3; index++) {
+      final returnId = await returns.createReturn(
+        purchaseId: purchaseId,
+        returnNumber: 'PR-RETUR-DISKON-${index + 1}',
+        quantities: {purchaseItem['id'] as int: 1},
+      );
+      final returnRow = (await db.query(
+        'purchase_returns',
+        where: 'id = ?',
+        whereArgs: [returnId],
+        limit: 1,
+      )).single;
+      returnedValues.add((returnRow['total_amount'] as num).toInt());
+    }
+
+    expect(returnedValues, [9999, 9999, 10000]);
+    expect(returnedValues.reduce((sum, value) => sum + value), 29998);
+  });
+
   test('purchase return cannot record supplier cash refund above actual payments', () async {
     final db = await AppDatabase.instance.database;
     final supplierId = await db.insert('suppliers', {'name': 'Pemasok Belum Bayar'});
