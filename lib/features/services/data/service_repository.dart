@@ -1285,7 +1285,7 @@ class ServiceRepository {
           'service_order_items',
           where: "service_order_id = ? AND item_type = 'part' AND is_active = 1",
           whereArgs: [id],
-          orderBy: 'id ASC',
+          orderBy: 'id DESC',
         );
         for (final item in activeParts) {
           final productId = (item['product_id'] as num?)?.toInt();
@@ -1338,6 +1338,7 @@ class ServiceRepository {
               expectedQuantity: quantity,
               createdAt: now,
               serviceOrderId: id,
+              allowLaterSameOrderEvents: true,
             );
             if (!restored) throw StateError('Alokasi wadah sparepart servis tidak ditemukan. Pembatalan dihentikan.');
           }
