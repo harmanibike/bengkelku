@@ -703,7 +703,13 @@ class _ProductListPageState extends State<ProductListPage> {
 
   Future<void> _adjustStock(Map<String, Object?> product) async {
     final quantity = TextEditingController();
+    final sealedCount = TextEditingController();
+    final looseQuantity = TextEditingController();
     final notes = TextEditingController();
+    final packageTracked = (product['package_tracking_enabled'] as num?)?.toInt() == 1;
+    final packageSize = (product['package_size'] as num?)?.toInt() ?? 0;
+    final packageName = product['package_unit_name']?.toString() ?? 'kemasan';
+    final baseUnit = product['base_unit_name']?.toString() ?? product['unit']?.toString() ?? 'pcs';
     bool isIn = true;
     try {
       final result = await showDialog<bool>(
@@ -711,24 +717,49 @@ class _ProductListPageState extends State<ProductListPage> {
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
             title: Text('Penyesuaian Stok: ' + (product['name']?.toString() ?? 'Produk')),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Stok saat ini: ' + (product['stock']?.toString() ?? '0') + ' ' + (product['unit']?.toString() ?? 'pcs')),
-                const SizedBox(height: 8),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: true, label: Text('Stok Masuk'), icon: Icon(Icons.add)),
-                    ButtonSegment(value: false, label: Text('Stok Keluar'), icon: Icon(Icons.remove)),
-                  ],
-                  selected: {isIn},
-                  onSelectionChanged: (v) => setDialogState(() => isIn = v.first),
-                ),
-                const SizedBox(height: 8),
-                TextField(controller: quantity, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Jumlah', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Catatan (opsional)', border: OutlineInputBorder())),
-              ],
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Stok saat ini: ${product['stock'] ?? '0'} ${packageTracked ? baseUnit : product['unit'] ?? 'pcs'}'),
+                  if (packageTracked)
+                    Text('1 $packageName = $packageSize $baseUnit',
+                      style: const TextStyle(fontSize: 12, color: Colors.blueGrey)),
+                  const SizedBox(height: 8),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('Stok Masuk'), icon: Icon(Icons.add)),
+                      ButtonSegment(value: false, label: Text('Stok Keluar'), icon: Icon(Icons.remove)),
+                    ],
+                    selected: {isIn},
+                    onSelectionChanged: (v) => setDialogState(() => isIn = v.first),
+                  ),
+                  const SizedBox(height: 8),
+                  if (packageTracked && isIn) ...[
+                    TextField(
+                      controller: sealedCount,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(labelText: 'Kemasan utuh ($packageName)', border: const OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: looseQuantity,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(labelText: 'Isi lepas ($baseUnit)', helperText: 'Kurang dari $packageSize $baseUnit', border: const OutlineInputBorder()),
+                    ),
+                  ] else
+                    TextField(
+                      controller: quantity,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(labelText: 'Jumlah (${packageTracked ? baseUnit : product['unit'] ?? 'pcs'})', border: const OutlineInputBorder()),
+                    ),
+                  const SizedBox(height: 10),
+                  TextField(controller: notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Catatan (opsional)', border: OutlineInputBorder())),
+                ],
+              ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Batal')),
@@ -738,12 +769,18 @@ class _ProductListPageState extends State<ProductListPage> {
         ),
       );
       if (result != true || !mounted) return;
-      final qty = int.tryParse(quantity.text) ?? 0;
+      final sealed = int.tryParse(sealedCount.text) ?? 0;
+      final loose = int.tryParse(looseQuantity.text) ?? 0;
+      final qty = packageTracked && isIn
+          ? sealed * packageSize + loose
+          : int.tryParse(quantity.text) ?? 0;
       await _repository.adjustStock(
         productId: product['id'] as int,
         quantity: qty,
         isStockIn: isIn,
         notes: notes.text,
+        sealedPackageCount: packageTracked && isIn ? sealed : null,
+        looseQuantity: packageTracked && isIn ? loose : null,
       );
       if (!mounted) return;
       _refresh();
@@ -753,6 +790,8 @@ class _ProductListPageState extends State<ProductListPage> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal memperbarui stok: $error')));
     } finally {
       quantity.dispose();
+      sealedCount.dispose();
+      looseQuantity.dispose();
       notes.dispose();
     }
   }
@@ -1197,7 +1236,7 @@ class _ProductListPageState extends State<ProductListPage> {
                     const PopupMenuItem(value: 'copy', child: Text('Salin produk + varian')),
                     const PopupMenuItem(value: 'edit', child: Text('Edit produk')),
                     if (tracked && active) const PopupMenuItem(value: 'packages', child: Text('Stok kemasan: lihat/aktifkan')),
-                    if (tracked && active && (product['package_tracking_enabled'] as num?)?.toInt() != 1)
+                    if (tracked && active)
                       const PopupMenuItem(value: 'stock', child: Text('Stok masuk/keluar')),
                     const PopupMenuItem(value: 'history', child: Text('Riwayat stok')),
                     if (tracked) const PopupMenuItem(value: 'batches', child: Text('Riwayat harga per batch')),
