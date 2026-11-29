@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 53;
+  static const int currentVersion = 54;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -615,6 +615,24 @@ class AppDatabase {
       )
     ''');
     batch.execute('CREATE INDEX idx_service_part_allocations_item ON service_part_allocations(service_order_item_id)');
+    batch.execute('''
+      CREATE TABLE service_part_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        service_order_item_id INTEGER NOT NULL,
+        container_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+        previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+        previous_opened_at TEXT,
+        expected_quantity_remaining INTEGER NOT NULL CHECK(expected_quantity_remaining >= 0),
+        expected_status TEXT NOT NULL CHECK(expected_status IN ('sealed', 'open', 'empty')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (service_order_item_id) REFERENCES service_order_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_service_part_package_alloc_item ON service_part_package_allocations(service_order_item_id, id)');
+
     batch.execute('''
       CREATE TABLE service_part_change_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1242,6 +1260,27 @@ class AppDatabase {
     if (oldVersion < 53) {
       await db.execute('ALTER TABLE purchase_return_package_allocations ADD COLUMN expected_quantity_remaining INTEGER NOT NULL DEFAULT 0');
       await db.execute("ALTER TABLE purchase_return_package_allocations ADD COLUMN expected_status TEXT NOT NULL DEFAULT 'empty'");
+    }
+
+    // Alokasi wadah fisik sparepart servis, terpisah dari alokasi batch HPP.
+    if (oldVersion < 54) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS service_part_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          service_order_item_id INTEGER NOT NULL,
+          container_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+          previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+          previous_opened_at TEXT,
+          expected_quantity_remaining INTEGER NOT NULL CHECK(expected_quantity_remaining >= 0),
+          expected_status TEXT NOT NULL CHECK(expected_status IN ('sealed', 'open', 'empty')),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (service_order_item_id) REFERENCES service_order_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_service_part_package_alloc_item ON service_part_package_allocations(service_order_item_id, id)');
     }
 
     // Checklist pemeriksaan per nota servis; migrasi aditif, nota lama tetap utuh.
