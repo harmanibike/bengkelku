@@ -3508,6 +3508,73 @@ void main() {
     expect(restored['quantity_remaining'], 10);
   });
 
+  test('approved service sparepart addition consumes tracked package containers', () async {
+    final db = await AppDatabase.instance.database;
+    final (customerId, bicycleId) = await createRegisteredCustomerAndBicycle(db);
+    final productId = await db.insert('products', {
+      'name': 'Rantai Uji Usulan Servis',
+      'purchase_price': 100,
+      'selling_price': 250,
+      'stock': 10,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-SERVICE-REQUEST-PACKAGE',
+      'quantity_received': 10,
+      'quantity_remaining': 10,
+      'unit_cost': 100,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+    final services = ServiceRepository();
+    final serviceId = await services.createServiceOrder(
+      customerId: customerId,
+      bicycleId: bicycleId,
+      complaint: 'Uji usulan tambahan sparepart kemasan',
+      laborCost: 1000,
+    );
+    final requestId = await services.proposeServicePartChange(
+      serviceOrderId: serviceId,
+      requestType: 'add',
+      productId: productId,
+      quantity: 3,
+    );
+    expect((await db.query('products', where: 'id = ?', whereArgs: [productId])).single['stock'], 10);
+    expect(await db.query('service_part_package_allocations'), isEmpty);
+
+    await services.reviewServicePartChange(
+      requestId: requestId,
+      approve: true,
+      customerApproved: true,
+      customerApprovalNote: 'Pelanggan setuju',
+    );
+
+    final product = (await db.query('products', where: 'id = ?', whereArgs: [productId])).single;
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    final batch = (await db.query('inventory_cost_batches', where: 'id = ?', whereArgs: [batchId])).single;
+    expect(product['stock'], 7);
+    expect(summary['physical_quantity'], 7);
+    expect(summary['opened_package_quantity'], 7);
+    expect(summary['is_reconciled'], isTrue);
+    expect(batch['quantity_remaining'], 7);
+    final allocation = (await db.query('service_part_package_allocations')).single;
+    expect(allocation['quantity'], 3);
+    expect(allocation['previous_quantity_remaining'], 10);
+    expect(allocation['previous_status'], 'sealed');
+    expect(allocation['expected_quantity_remaining'], 7);
+    expect(allocation['expected_status'], 'open');
+  });
+
   test('tracked package service part consumes a container and cancellation restores it', () async {
     final db = await AppDatabase.instance.database;
     final productId = await db.insert('products', {
