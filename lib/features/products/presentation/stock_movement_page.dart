@@ -75,6 +75,14 @@ class _StockMovementPageState extends State<StockMovementPage> {
       case 'purchase_return_sealed': return 'Kemasan utuh diretur ke pemasok';
       case 'purchase_return_loose': return 'Barang lepas diretur ke pemasok';
       case 'purchase_return_cancelled': return 'Retur pembelian dibatalkan';
+      case 'manual_adjustment_in_sealed': return 'Penyesuaian masuk: kemasan utuh';
+      case 'manual_adjustment_in_loose': return 'Penyesuaian masuk: barang lepas';
+      case 'manual_adjustment_package_opened': return 'Kemasan dibuka untuk penyesuaian';
+      case 'manual_adjustment_out': return 'Penyesuaian keluar';
+      case 'stock_opname_sealed_in': return 'Opname: kemasan utuh bertambah';
+      case 'stock_opname_sealed_out': return 'Opname: kemasan utuh berkurang';
+      case 'stock_opname_opened_in': return 'Opname: isi terbuka bertambah';
+      case 'stock_opname_opened_out': return 'Opname: isi terbuka berkurang';
       default: return value?.toString().replaceAll('_', ' ') ?? 'Aktivitas kemasan';
     }
   }
