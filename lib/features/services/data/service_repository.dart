@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/auth/auth_session.dart';
 import '../../../core/auth/activity_log_repository.dart';
+import 'service_part_package_allocation_repository.dart';
 
 class ServiceRepository {
   Future<Database> get _db => AppDatabase.instance.database;
@@ -232,9 +233,6 @@ class ServiceRepository {
           throw StateError('Sparepart tidak ditemukan atau sudah tidak aktif.');
         }
         final product = productRows.first;
-        if ((product['package_tracking_enabled'] as num?)?.toInt() == 1) {
-          throw StateError('Pemakaian sparepart dengan pelacakan kemasan belum didukung. Gunakan produk non-pelacakan kemasan sampai alokasi kemasan servis tersedia.');
-        }
         final tracked = (product['track_stock'] as int? ?? 0) == 1;
         final stockBefore = product['stock'] as int? ?? 0;
         final name = product['name']?.toString() ?? 'Sparepart';
@@ -284,6 +282,15 @@ class ServiceRepository {
             allocatedDirectPartsCost += take * unitCost;
             remaining -= take;
           }
+          await ServicePartPackageAllocationRepository.consumeForService(
+            txn,
+            productId: productId,
+            serviceOrderId: serviceOrderId,
+            serviceOrderItemId: serviceItemId,
+            quantity: quantity,
+            stockBefore: stockBefore,
+            createdAt: now.toIso8601String(),
+          );
           final stockAfter = stockBefore - quantity;
           await txn.update('products', {
             'stock': stockAfter,
@@ -684,9 +691,6 @@ class ServiceRepository {
           throw StateError('Sparepart tidak ditemukan atau tidak aktif.');
         }
         final product = products.first;
-        if ((product['package_tracking_enabled'] as num?)?.toInt() == 1) {
-          throw StateError('Usulan sparepart untuk produk dengan pelacakan kemasan belum didukung.');
-        }
         final tracked = (product['track_stock'] as int? ?? 0) == 1;
         final availableStock = (product['stock'] as int? ?? 0);
         if (tracked && availableStock <= 0) {
@@ -836,9 +840,6 @@ class ServiceRepository {
           );
           if (products.isEmpty) throw StateError('Sparepart tidak ditemukan atau tidak aktif.');
           final product = products.first;
-          if ((product['package_tracking_enabled'] as num?)?.toInt() == 1) {
-            throw StateError('Persetujuan sparepart dengan pelacakan kemasan belum didukung.');
-          }
           final tracked = (product['track_stock'] as int? ?? 0) == 1;
           final stockBefore = product['stock'] as int? ?? 0;
           final itemName = product['name']?.toString() ?? request['item_name']?.toString() ?? 'Sparepart';
@@ -890,6 +891,15 @@ class ServiceRepository {
               fifoCostDelta += take * unitCost;
               remaining -= take;
             }
+            await ServicePartPackageAllocationRepository.consumeForService(
+              txn,
+              productId: productId,
+              serviceOrderId: serviceId,
+              serviceOrderItemId: itemId,
+              quantity: quantity,
+              stockBefore: stockBefore,
+              createdAt: now.toIso8601String(),
+            );
             final stockAfter = stockBefore - quantity;
             await txn.update(
               'products',
@@ -928,10 +938,6 @@ class ServiceRepository {
               whereArgs: [productId],
               limit: 1,
             );
-            if (products.isNotEmpty &&
-                (products.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
-              throw StateError('Pembatalan usulan sparepart untuk produk dengan pelacakan kemasan belum didukung.');
-            }
             if (products.isNotEmpty && (products.first['track_stock'] as int? ?? 0) == 1) {
               final allocations = await txn.query(
                 'service_part_allocations',
@@ -944,6 +950,17 @@ class ServiceRepository {
               final quantity = item['quantity'] as int? ?? 0;
               if (allocated != quantity) {
                 throw StateError('Alokasi FIFO sparepart lama belum tercatat lengkap. Stok tidak diubah agar saldo tidak keliru; lakukan rekonsiliasi stok terlebih dahulu.');
+              }
+              final packageTracked = (products.first['package_tracking_enabled'] as num?)?.toInt() == 1;
+              if (packageTracked) {
+                final restored = await ServicePartPackageAllocationRepository.restoreForServiceItem(
+                  txn,
+                  serviceOrderItemId: itemId,
+                  expectedQuantity: quantity,
+                  createdAt: now.toIso8601String(),
+                  serviceOrderId: serviceId,
+                );
+                if (!restored) throw StateError('Alokasi wadah sparepart servis tidak ditemukan. Pemulihan dihentikan.');
               }
               for (final allocation in allocations) {
                 fifoCostDelta -= (allocation['quantity'] as int? ?? 0) *
@@ -1290,9 +1307,6 @@ class ServiceRepository {
               'Produk sparepart tidak ditemukan. Pembatalan dihentikan agar stok tidak hilang.',
             );
           }
-          if ((products.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
-            throw StateError('Pembatalan servis dengan sparepart pelacakan kemasan belum didukung. Wadah fisik harus direkonsiliasi terlebih dahulu.');
-          }
           final allocations = await txn.query(
             'service_part_allocations',
             where: 'service_order_item_id = ?',
@@ -1316,6 +1330,17 @@ class ServiceRepository {
             );
           }
 
+          final packageTracked = (products.first['package_tracking_enabled'] as num?)?.toInt() == 1;
+          if (packageTracked) {
+            final restored = await ServicePartPackageAllocationRepository.restoreForServiceItem(
+              txn,
+              serviceOrderItemId: (item['id'] as num).toInt(),
+              expectedQuantity: quantity,
+              createdAt: now.toIso8601String(),
+              serviceOrderId: id,
+            );
+            if (!restored) throw StateError('Alokasi wadah sparepart servis tidak ditemukan. Pembatalan dihentikan.');
+          }
           for (final allocation in allocations) {
             final batchId = (allocation['batch_id'] as num?)?.toInt();
             final allocatedQuantity =
