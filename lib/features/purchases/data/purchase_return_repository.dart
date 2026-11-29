@@ -417,7 +417,12 @@ class PurchaseReturnRepository {
 
       for (final item in selected) {
         final returnItemId = await txn.insert('purchase_return_items', {
-          ...item,
+          'purchase_item_id': item['purchase_item_id'],
+          'product_id': item['product_id'],
+          'product_name': item['product_name'],
+          'quantity': item['quantity'],
+          'unit_cost': item['unit_cost'],
+          'subtotal': item['subtotal'],
           'purchase_return_id': returnId,
           // Isi eksplisit agar database hasil migrasi lama tidak meninggalkan
           // NULL yang dikhususkan untuk retur historis sebelum versi 34.
