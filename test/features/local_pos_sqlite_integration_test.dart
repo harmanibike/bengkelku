@@ -3573,6 +3573,37 @@ void main() {
     expect(allocation['previous_status'], 'sealed');
     expect(allocation['expected_quantity_remaining'], 7);
     expect(allocation['expected_status'], 'open');
+
+    final rejectedRequestId = await services.proposeServicePartChange(
+      serviceOrderId: serviceId,
+      requestType: 'add',
+      productId: productId,
+      quantity: 2,
+    );
+    await services.reviewServicePartChange(
+      requestId: rejectedRequestId,
+      approve: false,
+    );
+    final afterRejection = (await db.query(
+      'products',
+      where: 'id = ?',
+      whereArgs: [productId],
+    )).single;
+    final summaryAfterRejection =
+        await ProductPackageStockRepository().getSummary(productId);
+    expect(afterRejection['stock'], 7);
+    expect(summaryAfterRejection['physical_quantity'], 7);
+    expect(summaryAfterRejection['opened_package_quantity'], 7);
+    expect(
+      await db.query('service_part_package_allocations'),
+      hasLength(1),
+    );
+    final rejectedRequest = (await db.query(
+      'service_part_change_requests',
+      where: 'id = ?',
+      whereArgs: [rejectedRequestId],
+    )).single;
+    expect(rejectedRequest['status'], 'rejected');
   });
 
   test('tracked package service part consumes a container and cancellation restores it', () async {
