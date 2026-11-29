@@ -504,14 +504,16 @@ class PurchaseReturnRepository {
           whereArgs: [productId, item['purchase_item_id']],
           orderBy: 'received_at ASC, id ASC',
         );
-        final batches = sourceBatches.isNotEmpty
+        final batches = isPackageTracked
             ? sourceBatches
-            : await txn.query(
-                'inventory_cost_batches',
-                where: 'product_id = ? AND variant_id IS NULL AND quantity_remaining > 0',
-                whereArgs: [productId],
-                orderBy: 'received_at ASC, id ASC',
-              );
+            : sourceBatches.isNotEmpty
+                ? sourceBatches
+                : await txn.query(
+                    'inventory_cost_batches',
+                    where: 'product_id = ? AND variant_id IS NULL AND quantity_remaining > 0',
+                    whereArgs: [productId],
+                    orderBy: 'received_at ASC, id ASC',
+                  );
         for (final batch in batches) {
           if (batchRemaining <= 0) break;
           final availableBatch = batch['quantity_remaining'] as int? ?? 0;
