@@ -37,7 +37,7 @@ class StockOpnameRepository {
           (session_id,product_id,variant_id,product_name,sku,unit,system_quantity)
         SELECT ?,p.id,NULL,p.name,p.sku,p.unit,p.stock
         FROM products p
-        WHERE p.is_active=1 AND p.track_stock=1
+        WHERE p.is_active=1 AND p.track_stock=1 AND p.package_tracking_enabled=0
         UNION ALL
         SELECT ?,p.id,v.id,p.name || ' - ' || v.name,
           COALESCE(v.sku,p.sku),p.unit,v.stock
@@ -139,13 +139,16 @@ class StockOpnameRepository {
           stockTable,
           columns: isVariant
               ? ['stock','purchase_price','track_stock','product_id']
-              : ['stock','purchase_price','track_stock'],
+              : ['stock','purchase_price','track_stock','package_tracking_enabled'],
           where: 'id=?',
           whereArgs: [isVariant ? variantId : pid],
           limit: 1,
         );
         if (stockRows.isEmpty || (stockRows.first['track_stock'] as int? ?? 1) != 1) {
           throw StateError('Produk/varian ${item['product_name']} tidak lagi melacak stok.');
+        }
+        if (!isVariant && (stockRows.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          throw StateError('Stok opname produk dengan pelacakan kemasan belum didukung. Selesaikan melalui rekonsiliasi kemasan agar jumlah bungkus dan stok satuan tetap sama.');
         }
         final before = stockRows.first['stock'] as int? ?? 0;
         final snapshotStock = item['system_quantity'] as int? ?? 0;
