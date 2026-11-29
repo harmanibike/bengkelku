@@ -185,6 +185,15 @@ class _InventoryValuationPageState extends State<InventoryValuationPage> {
                             Expanded(child: Text('Stok: $stock $unit', style: const TextStyle(fontSize: 12))),
                             Expanded(child: Text('Modal/unit: ${_rupiah(unitCost)}', textAlign: TextAlign.end, style: const TextStyle(fontSize: 12))),
                           ]),
+                          if (_int(item['package_tracking_enabled']) == 1) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'Kemasan: ${_int(item['sealed_package_count'])} utuh • '
+                              '${_int(item['opened_package_quantity'])} $unit terbuka '
+                              '(isi/${_int(item['package_size'])} ${item['package_unit_name']})',
+                              style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                            ),
+                          ],
                           const SizedBox(height: 5),
                           Row(children: [
                             const Expanded(child: Text('Nilai persediaan', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12))),
