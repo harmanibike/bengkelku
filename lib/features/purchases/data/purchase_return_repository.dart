@@ -664,7 +664,7 @@ class PurchaseReturnRepository {
             SELECT COALESCE(SUM(quantity_remaining), 0) AS quantity,
               COALESCE(SUM(quantity_remaining * unit_cost), 0) AS value
             FROM inventory_cost_batches
-            WHERE product_id = ? AND quantity_remaining > 0
+            WHERE product_id = ? AND variant_id IS NULL AND quantity_remaining > 0
           ''', [productId]);
           final quantity = (totals.first['quantity'] as num?)?.toInt() ?? 0;
           final value = (totals.first['value'] as num?)?.toInt() ?? 0;
