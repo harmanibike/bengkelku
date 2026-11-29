@@ -426,9 +426,16 @@ void main() {
       'unit_cost': 2000,
       'received_at': DateTime.now().toIso8601String(),
     });
+    final customerId = await db.insert('customers', {
+      'name': 'Pelanggan Uji',
+      'phone': '081234567890',
+      'created_at': DateTime.now().toIso8601String(),
+    });
     final saleId = await SaleRepository().checkout(
       items: [{'product_id': productId, 'quantity': 10, 'unit_price': 5000}],
       paid: 0,
+      customerId: customerId,
+      customerName: 'Pelanggan Uji',
     );
     await SaleRepository().deleteDummySale(saleId);
 
