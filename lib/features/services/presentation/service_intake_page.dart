@@ -298,7 +298,7 @@ class _ServiceIntakePageState extends State<ServiceIntakePage> {
                     controller: brandController,
                     textCapitalization: TextCapitalization.words,
                     decoration: const InputDecoration(
-                      labelText: 'Merek sepeda *',
+                      labelText: 'Merek sepeda (opsional)',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -355,9 +355,10 @@ class _ServiceIntakePageState extends State<ServiceIntakePage> {
             ),
             FilledButton(
               onPressed: () {
-                if (brandController.text.trim().isEmpty) return;
                 Navigator.pop(dialogContext, {
-                  'brand': brandController.text.trim(),
+                  'brand': brandController.text.trim().isEmpty
+                      ? 'Lokal / Tanpa Merek'
+                      : brandController.text.trim(),
                   'model': modelController.text.trim(),
                   'type': selectedType,
                   'color': colorController.text.trim(),
