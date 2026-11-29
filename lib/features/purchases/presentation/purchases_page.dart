@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/formatters/currency_input_formatter.dart';
 
 import '../../products/data/product_repository.dart';
+import '../data/purchase_quantity_converter.dart';
 import '../data/purchase_repository.dart';
 import '../data/supplier_repository.dart';
 import 'suppliers_page.dart';
@@ -356,8 +357,11 @@ class _PurchasesPageState extends State<PurchasesPage> {
                             final enteredQuantity = int.tryParse(qty.text) ?? 0;
                             final trackedSize = (product['package_tracking_enabled'] as num?)?.toInt() == 1
                                 ? (product['package_size'] as num?)?.toInt() ?? 0 : 0;
-                            final q = purchaseQuantityMode == 'package' && trackedSize > 0
-                                ? enteredQuantity * trackedSize : enteredQuantity;
+                            final q = purchaseQuantityToBaseUnits(
+                              enteredQuantity: enteredQuantity,
+                              packageMode: purchaseQuantityMode == 'package',
+                              packageSize: trackedSize,
+                            );
                             final price = cost.text.trim().isEmpty ? -1 : parseCurrencyInput(cost.text);
                             if (enteredQuantity <= 0 || q <= 0 || price < 0 || (purchaseQuantityMode == 'package' && trackedSize <= 0) || (variants.isNotEmpty && selectedVariant == null)) {
                               setDialogState(() => errorText = 'Pilih varian, jumlah, dan harga beli yang valid.');
