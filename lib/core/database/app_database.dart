@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 54;
+  static const int currentVersion = 55;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -867,6 +867,14 @@ class AppDatabase {
         counted_quantity INTEGER,
         variance INTEGER,
         counted_at TEXT,
+        package_tracking_enabled INTEGER NOT NULL DEFAULT 0,
+        package_size INTEGER NOT NULL DEFAULT 0,
+        package_unit_name TEXT,
+        base_unit_name TEXT,
+        system_sealed_package_count INTEGER NOT NULL DEFAULT 0,
+        system_opened_package_quantity INTEGER NOT NULL DEFAULT 0,
+        counted_sealed_package_count INTEGER,
+        counted_opened_package_quantity INTEGER,
         FOREIGN KEY (session_id) REFERENCES stock_opname_sessions(id) ON DELETE RESTRICT,
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
         FOREIGN KEY (variant_id) REFERENCES product_variants(id) ON DELETE SET NULL
@@ -2358,6 +2366,31 @@ class AppDatabase {
       await db.execute('CREATE INDEX IF NOT EXISTS idx_sync_outbox_entity ON sync_outbox(entity_type, entity_id, created_at)');
     }
 
+    // Snapshot kemasan utuh/terbuka pada stok opname; migrasi aditif.
+    if (oldVersion < 55) {
+      final tableRows = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='stock_opname_items'",
+      );
+      if (tableRows.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(stock_opname_items)');
+        final names = columns.map((column) => column['name']).toSet();
+        const additions = <String, String>{
+          'package_tracking_enabled': 'INTEGER NOT NULL DEFAULT 0',
+          'package_size': 'INTEGER NOT NULL DEFAULT 0',
+          'package_unit_name': 'TEXT',
+          'base_unit_name': 'TEXT',
+          'system_sealed_package_count': 'INTEGER NOT NULL DEFAULT 0',
+          'system_opened_package_quantity': 'INTEGER NOT NULL DEFAULT 0',
+          'counted_sealed_package_count': 'INTEGER',
+          'counted_opened_package_quantity': 'INTEGER',
+        };
+        for (final entry in additions.entries) {
+          if (!names.contains(entry.key)) {
+            await db.execute('ALTER TABLE stock_opname_items ADD COLUMN ${entry.key} ${entry.value}');
+          }
+        }
+      }
+    }
 
   }
 
