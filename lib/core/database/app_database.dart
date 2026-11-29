@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 52;
+  static const int currentVersion = 53;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -472,6 +472,8 @@ class AppDatabase {
         quantity INTEGER NOT NULL CHECK(quantity > 0),
         previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
         previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+        expected_quantity_remaining INTEGER NOT NULL CHECK(expected_quantity_remaining >= 0),
+        expected_status TEXT NOT NULL CHECK(expected_status IN ('sealed', 'open', 'empty')),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (return_id) REFERENCES purchase_returns(id) ON DELETE RESTRICT,
         FOREIGN KEY (return_item_id) REFERENCES purchase_return_items(id) ON DELETE RESTRICT,
@@ -1233,6 +1235,13 @@ class AppDatabase {
         )
       ''');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_purchase_return_package_alloc_return ON purchase_return_package_allocations(return_id, return_item_id)');
+    }
+
+    // Simpan kondisi wadah setelah retur untuk mendeteksi pemakaian lanjutan
+    // sebelum pembatalan retur memulihkan snapshot sebelumnya.
+    if (oldVersion < 53) {
+      await db.execute('ALTER TABLE purchase_return_package_allocations ADD COLUMN expected_quantity_remaining INTEGER NOT NULL DEFAULT 0');
+      await db.execute("ALTER TABLE purchase_return_package_allocations ADD COLUMN expected_status TEXT NOT NULL DEFAULT 'empty'");
     }
 
     // Checklist pemeriksaan per nota servis; migrasi aditif, nota lama tetap utuh.
