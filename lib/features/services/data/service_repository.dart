@@ -1280,7 +1280,7 @@ class ServiceRepository {
           }
           final products = await txn.query(
             'products',
-            columns: ['id', 'stock', 'track_stock'],
+            columns: ['id', 'stock', 'track_stock', 'package_tracking_enabled'],
             where: 'id = ?',
             whereArgs: [productId],
             limit: 1,
@@ -1289,6 +1289,9 @@ class ServiceRepository {
             throw StateError(
               'Produk sparepart tidak ditemukan. Pembatalan dihentikan agar stok tidak hilang.',
             );
+          }
+          if ((products.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+            throw StateError('Pembatalan servis dengan sparepart pelacakan kemasan belum didukung. Wadah fisik harus direkonsiliasi terlebih dahulu.');
           }
           final allocations = await txn.query(
             'service_part_allocations',
