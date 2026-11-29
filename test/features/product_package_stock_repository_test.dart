@@ -354,4 +354,54 @@ void main() {
     expect(summary['physical_quantity'], 144);
     expect(summary['is_reconciled'], isFalse);
   });
+
+  test('return from a sale created before package activation is recorded as loose stock', () async {
+    final productId = await createProduct(stock: 792);
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-LEGACY-RETURN',
+      'quantity_received': 792,
+      'quantity_remaining': 792,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+    final saleId = await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 10, 'unit_price': 5000}],
+      paid: 50000,
+    );
+    final saleItem = (await db.query('sale_items',
+      where: 'sale_id = ?', whereArgs: [saleId], limit: 1)).single;
+
+    // Aktivasi dilakukan setelah penjualan lama; jumlah fisik dicocokkan
+    // dengan stok yang tersisa saat aktivasi.
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 5,
+      openedPackageQuantity: 62,
+      confirmPhysicalCount: true,
+    );
+    await SaleReturnRepository().createReturn(
+      saleId: saleId,
+      items: [{'sale_item_id': saleItem['id'], 'quantity': 2}],
+      refundAmount: 10000,
+    );
+
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(summary['sealed_package_count'], 5);
+    expect(summary['opened_package_quantity'], 64);
+    expect(summary['physical_quantity'], 784);
+    expect(summary['is_reconciled'], isTrue);
+    final legacyReturnContainers = await db.query('product_package_containers',
+      where: "product_id = ? AND status = 'open' AND quantity_remaining = 2",
+      whereArgs: [productId]);
+    expect(legacyReturnContainers, hasLength(1));
+    expect(await db.query('product_package_events',
+      where: "product_id = ? AND event_type = 'legacy_sale_return_restore'",
+      whereArgs: [productId]), hasLength(1));
+  });
+
 }
