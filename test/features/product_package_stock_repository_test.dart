@@ -9,6 +9,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 import 'package:bengkelku_pos/core/auth/auth_session.dart';
 import 'package:bengkelku_pos/core/database/app_database.dart';
 import 'package:bengkelku_pos/features/products/data/product_package_stock_repository.dart';
+import 'package:bengkelku_pos/features/products/data/product_repository.dart';
+import 'package:bengkelku_pos/features/products/data/stock_opname_repository.dart';
 import 'package:bengkelku_pos/features/sales/data/sale_repository.dart';
 import 'package:bengkelku_pos/features/sales/data/sale_return_repository.dart';
 
@@ -66,8 +68,8 @@ void main() {
     )).single;
     final version = (await db.rawQuery('PRAGMA user_version')).single;
 
-    expect(AppDatabase.currentVersion, 54);
-    expect(version['user_version'], 54);
+    expect(AppDatabase.currentVersion, 55);
+    expect(version['user_version'], 55);
     expect(product['package_tracking_enabled'], 0);
     expect(product['package_unit_name'], isNull);
     expect(await db.query('product_package_containers'), isEmpty);
@@ -280,6 +282,101 @@ void main() {
     expect(product['package_tracking_enabled'], 0);
     expect(await db.query('product_package_containers'), isEmpty);
     expect(await db.query('product_package_events'), isEmpty);
+  });
+
+  test('manual adjustment keeps package ledger reconciled for sealed and loose receipts', () async {
+    final productId = await createProduct(stock: 792);
+    final packages = ProductPackageStockRepository();
+    await packages.activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 5,
+      openedPackageQuantity: 72,
+      confirmPhysicalCount: true,
+    );
+    await ProductRepository().adjustStock(
+      productId: productId,
+      quantity: 156,
+      isStockIn: true,
+      sealedPackageCount: 1,
+      looseQuantity: 12,
+      notes: 'Koreksi penerimaan fisik',
+    );
+    var summary = await packages.getSummary(productId);
+    expect(summary['sealed_package_count'], 6);
+    expect(summary['opened_package_quantity'], 84);
+    expect(summary['physical_quantity'], 948);
+    expect(summary['is_reconciled'], isTrue);
+
+    await ProductRepository().adjustStock(
+      productId: productId,
+      quantity: 80,
+      isStockIn: false,
+      notes: 'Barang rusak',
+    );
+    summary = await packages.getSummary(productId);
+    expect(summary['sealed_package_count'], 6);
+    expect(summary['opened_package_quantity'], 4);
+    expect(summary['physical_quantity'], 868);
+    expect(summary['is_reconciled'], isTrue);
+    final events = await (await AppDatabase.instance.database).query(
+      'product_package_events',
+      where: 'product_id=? AND event_type LIKE ?',
+      whereArgs: [productId, 'manual_adjustment%'],
+    );
+    expect(events, isNotEmpty);
+  });
+
+  test('stock opname captures and reconciles package counts', () async {
+    final productId = await createProduct(stock: 792);
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'OPNAME-PACKAGE-TEST',
+      'quantity_received': 792,
+      'quantity_remaining': 792,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+    final packages = ProductPackageStockRepository();
+    await packages.activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 5,
+      openedPackageQuantity: 72,
+      confirmPhysicalCount: true,
+    );
+    final opname = StockOpnameRepository();
+    final sessionId = await opname.createSession();
+    final items = await opname.getItems(sessionId);
+    final item = items.singleWhere((row) => row['product_id'] == productId);
+    expect(item['package_tracking_enabled'], 1);
+    expect(item['system_sealed_package_count'], 5);
+    expect(item['system_opened_package_quantity'], 72);
+
+    await opname.setCount(
+      item['id'] as int,
+      656,
+      sealedPackageCount: 4,
+      openedPackageQuantity: 80,
+    );
+    await opname.applySession(sessionId);
+
+    final product = (await db.query('products',
+      where: 'id=?', whereArgs: [productId], limit: 1)).single;
+    final summary = await packages.getSummary(productId);
+    expect(product['stock'], 656);
+    expect(summary['sealed_package_count'], 4);
+    expect(summary['opened_package_quantity'], 80);
+    expect(summary['physical_quantity'], 656);
+    expect(summary['is_reconciled'], isTrue);
+    expect(await db.query('stock_movements',
+      where: "reference_type='stock_opname' AND reference_id=?",
+      whereArgs: [sessionId]), hasLength(1));
   });
 
   test('activation requires explicit confirmation and admin permission', () async {
