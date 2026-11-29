@@ -747,7 +747,7 @@ class _ProductListPageState extends State<ProductListPage> {
                       controller: looseQuantity,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: InputDecoration(labelText: 'Isi lepas ($baseUnit)', helperText: 'Kurang dari $packageSize $baseUnit', border: const OutlineInputBorder()),
+                      decoration: InputDecoration(labelText: 'Jumlah isi lepas ($baseUnit)', border: const OutlineInputBorder()),
                     ),
                   ] else
                     TextField(
