@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 50;
+  static const int currentVersion = 51;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -246,6 +246,10 @@ class AppDatabase {
         quantity_remaining INTEGER NOT NULL CHECK(quantity_remaining >= 0 AND quantity_remaining <= package_size),
         status TEXT NOT NULL CHECK(status IN ('sealed', 'open', 'empty')),
         opened_at TEXT,
+        source_purchase_id INTEGER,
+        source_purchase_item_id INTEGER,
+        source_quantity INTEGER,
+        source_status TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT,
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
@@ -1167,6 +1171,30 @@ class AppDatabase {
           FOREIGN KEY (package_allocation_id) REFERENCES product_package_allocations(id) ON DELETE RESTRICT
         )
       ''');
+    }
+
+    // Sumber saldo kemasan dari penerimaan pembelian agar pembatalan faktur
+    // dapat membalik wadah hanya jika belum pernah dipakai.
+    if (oldVersion < 51) {
+      final tables = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'product_package_containers' LIMIT 1",
+      );
+      if (tables.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(product_package_containers)');
+        final names = columns.map((column) => column['name']?.toString()).toSet();
+        const additions = <String, String>{
+          'source_purchase_id': 'INTEGER',
+          'source_purchase_item_id': 'INTEGER',
+          'source_quantity': 'INTEGER',
+          'source_status': 'TEXT',
+        };
+        for (final entry in additions.entries) {
+          if (!names.contains(entry.key)) {
+            await db.execute('ALTER TABLE product_package_containers ADD COLUMN ${entry.key} ${entry.value}');
+          }
+        }
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_package_containers_purchase ON product_package_containers(source_purchase_id, source_purchase_item_id)');
+      }
     }
 
     // Checklist pemeriksaan per nota servis; migrasi aditif, nota lama tetap utuh.
