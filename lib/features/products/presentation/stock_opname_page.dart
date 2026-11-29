@@ -203,6 +203,8 @@ class _OpnameDetailPage extends StatefulWidget {
 class _OpnameDetailPageState extends State<_OpnameDetailPage> {
   late List<Map<String, Object?>> _items;
   final Map<int, TextEditingController> _controllers = {};
+  final Map<int, TextEditingController> _sealedControllers = {};
+  final Map<int, TextEditingController> _openedControllers = {};
   final TextEditingController _searchController = TextEditingController();
   bool _busy = false;
   String _keyword = '';
@@ -216,14 +218,24 @@ class _OpnameDetailPageState extends State<_OpnameDetailPage> {
       _controllers[id] = TextEditingController(
         text: item['counted_quantity']?.toString() ?? '',
       );
+      if ((item['package_tracking_enabled'] as num?)?.toInt() == 1) {
+        _sealedControllers[id] = TextEditingController(
+          text: item['counted_sealed_package_count']?.toString() ??
+              item['system_sealed_package_count']?.toString() ?? '0',
+        );
+        _openedControllers[id] = TextEditingController(
+          text: item['counted_opened_package_quantity']?.toString() ??
+              item['system_opened_package_quantity']?.toString() ?? '0',
+        );
+      }
     }
   }
 
   @override
   void dispose() {
-    for (final controller in _controllers.values) {
-      controller.dispose();
-    }
+    for (final controller in _controllers.values) { controller.dispose(); }
+    for (final controller in _sealedControllers.values) { controller.dispose(); }
+    for (final controller in _openedControllers.values) { controller.dispose(); }
     _searchController.dispose();
     super.dispose();
   }
@@ -243,14 +255,22 @@ class _OpnameDetailPageState extends State<_OpnameDetailPage> {
   }
 
   Future<void> _save(int id) async {
-    final qty = int.tryParse(_controllers[id]!.text.trim());
-    if (qty == null || qty < 0) {
+    final item = _items.firstWhere((row) => row['id'] == id);
+    final packageTracked = (item['package_tracking_enabled'] as num?)?.toInt() == 1;
+    final sealed = packageTracked ? int.tryParse(_sealedControllers[id]!.text.trim()) : null;
+    final opened = packageTracked ? int.tryParse(_openedControllers[id]!.text.trim()) : null;
+    final qty = packageTracked
+        ? (sealed == null || opened == null ? null :
+            sealed * ((item['package_size'] as num?)?.toInt() ?? 0) + opened)
+        : int.tryParse(_controllers[id]!.text.trim());
+    if (qty == null || qty < 0 || (packageTracked && (sealed! < 0 || opened! < 0))) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Masukkan jumlah fisik yang valid.')));
       return;
     }
     try {
-      await widget.repo.setCount(id, qty);
+      await widget.repo.setCount(
+        id, qty, sealedPackageCount: sealed, openedPackageQuantity: opened);
       final refreshed = await widget.repo.getItems(widget.sessionId);
       if (mounted) setState(() => _items = refreshed);
     } catch (e) {
@@ -379,7 +399,16 @@ class _OpnameDetailPageState extends State<_OpnameDetailPage> {
                     final id = item['id'] as int;
                     final system = (item['system_quantity'] as num?)?.toInt() ?? 0;
                     final controller = _controllers[id]!;
-                    final countedQty = int.tryParse(controller.text);
+                    final packageTracked = (item['package_tracking_enabled'] as num?)?.toInt() == 1;
+                    final countedQty = packageTracked
+                        ? (() {
+                            final sealed = int.tryParse(_sealedControllers[id]!.text);
+                            final opened = int.tryParse(_openedControllers[id]!.text);
+                            return sealed == null || opened == null
+                                ? null
+                                : sealed * ((item['package_size'] as num?)?.toInt() ?? 0) + opened;
+                          })()
+                        : int.tryParse(controller.text);
                     final variance = countedQty == null ? null : countedQty-system;
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -399,29 +428,66 @@ class _OpnameDetailPageState extends State<_OpnameDetailPage> {
                                   style: const TextStyle(fontSize: 10, color: Colors.grey),
                                 ),
                                 Text(
-                                  'Sistem: $system ${item['unit'] ?? 'pcs'}'
-                                  '${variance == null ? '' : ' • Selisih: ${variance > 0 ? '+' : ''}$variance'}',
+                                  packageTracked
+                                    ? 'Sistem: ${item['system_sealed_package_count']} ${item['package_unit_name']} utuh + ${item['system_opened_package_quantity']} ${item['unit']} terbuka'
+                                    : 'Sistem: $system ${item['unit'] ?? 'pcs'}',
                                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                                 ),
+                                if (variance != null)
+                                  Text(
+                                    'Total: $countedQty ${item['unit'] ?? 'pcs'} • Selisih: ${variance > 0 ? '+' : ''}$variance',
+                                    style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                                  ),
                               ],
                             ),
                           ),
                           SizedBox(
-                            width: 82,
-                            child: TextField(
-                              controller: controller,
-                              enabled: !widget.applied,
-                              keyboardType: TextInputType.number,
-                              textAlign: TextAlign.end,
-                              decoration: const InputDecoration(
-                                labelText: 'Fisik',
-                                isDense: true,
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 9),
-                              ),
-                              onChanged: (_) => setState(() {}),
-                              onSubmitted: (_) => _save(id),
-                            ),
+                            width: packageTracked ? 118 : 82,
+                            child: packageTracked
+                              ? Column(
+                                  children: [
+                                    TextField(
+                                      controller: _sealedControllers[id],
+                                      enabled: !widget.applied,
+                                      keyboardType: TextInputType.number,
+                                      textAlign: TextAlign.end,
+                                      decoration: InputDecoration(
+                                        labelText: 'Utuh (${item['package_unit_name']})',
+                                        isDense: true,
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                      ),
+                                      onChanged: (_) => setState(() {}),
+                                      onSubmitted: (_) => _save(id),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    TextField(
+                                      controller: _openedControllers[id],
+                                      enabled: !widget.applied,
+                                      keyboardType: TextInputType.number,
+                                      textAlign: TextAlign.end,
+                                      decoration: InputDecoration(
+                                        labelText: 'Terbuka (${item['unit']})',
+                                        isDense: true,
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                      ),
+                                      onChanged: (_) => setState(() {}),
+                                      onSubmitted: (_) => _save(id),
+                                    ),
+                                  ],
+                                )
+                              : TextField(
+                                  controller: controller,
+                                  enabled: !widget.applied,
+                                  keyboardType: TextInputType.number,
+                                  textAlign: TextAlign.end,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Fisik',
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                                  ),
+                                  onChanged: (_) => setState(() {}),
+                                  onSubmitted: (_) => _save(id),
+                                ),
                           ),
                           if (!widget.applied)
                             IconButton(
