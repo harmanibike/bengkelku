@@ -1248,6 +1248,113 @@ class ServiceRepository {
       }
 
       if (status == 'cancelled') {
+        // Kembalikan hanya sparepart aktif yang masih terpasang pada nota.
+        // Item yang sebelumnya dibatalkan melalui persetujuan pelanggan sudah
+        // mengembalikan stoknya sendiri dan berstatus tidak aktif.
+        final activeParts = await txn.query(
+          'service_order_items',
+          where: "service_order_id = ? AND item_type = 'part' AND is_active = 1",
+          whereArgs: [id],
+          orderBy: 'id ASC',
+        );
+        for (final item in activeParts) {
+          final productId = (item['product_id'] as num?)?.toInt();
+          final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+          if (productId == null || quantity <= 0) {
+            throw StateError(
+              'Data sparepart servis tidak valid. Pembatalan dihentikan agar stok tidak salah.',
+            );
+          }
+          final products = await txn.query(
+            'products',
+            columns: ['id', 'stock', 'track_stock'],
+            where: 'id = ?',
+            whereArgs: [productId],
+            limit: 1,
+          );
+          if (products.isEmpty) {
+            throw StateError(
+              'Produk sparepart tidak ditemukan. Pembatalan dihentikan agar stok tidak hilang.',
+            );
+          }
+          final allocations = await txn.query(
+            'service_part_allocations',
+            where: 'service_order_item_id = ?',
+            whereArgs: [item['id']],
+            orderBy: 'id ASC',
+          );
+          final allocated = allocations.fold<int>(
+            0,
+            (sum, allocation) =>
+                sum + ((allocation['quantity'] as num?)?.toInt() ?? 0),
+          );
+          if (allocations.isEmpty &&
+              (products.first['track_stock'] as num?)?.toInt() == 1) {
+            throw StateError(
+              'Alokasi batch sparepart servis tidak ditemukan. Pembatalan dihentikan agar stok tidak diperkirakan.',
+            );
+          }
+          if (allocations.isNotEmpty && allocated != quantity) {
+            throw StateError(
+              'Alokasi batch sparepart servis tidak lengkap. Pembatalan dihentikan agar stok tidak salah.',
+            );
+          }
+
+          for (final allocation in allocations) {
+            final batchId = (allocation['batch_id'] as num?)?.toInt();
+            final allocatedQuantity =
+                (allocation['quantity'] as num?)?.toInt() ?? 0;
+            if (batchId == null || allocatedQuantity <= 0) {
+              throw StateError('Alokasi batch sparepart tidak valid.');
+            }
+            final batches = await txn.query(
+              'inventory_cost_batches',
+              columns: ['id', 'quantity_remaining'],
+              where: 'id = ?',
+              whereArgs: [batchId],
+              limit: 1,
+            );
+            if (batches.isEmpty) {
+              throw StateError(
+                'Batch asal sparepart tidak ditemukan. Pembatalan dihentikan agar stok tidak salah.',
+              );
+            }
+            final remaining =
+                (batches.first['quantity_remaining'] as num?)?.toInt() ?? 0;
+            await txn.update(
+              'inventory_cost_batches',
+              {'quantity_remaining': remaining + allocatedQuantity},
+              where: 'id = ?',
+              whereArgs: [batchId],
+            );
+          }
+
+          if (allocations.isNotEmpty) {
+            final stockBefore =
+                (products.first['stock'] as num?)?.toInt() ?? 0;
+            final stockAfter = stockBefore + quantity;
+            await txn.update(
+              'products',
+              {'stock': stockAfter, 'updated_at': now},
+              where: 'id = ?',
+              whereArgs: [productId],
+            );
+            await txn.insert('stock_movements', {
+              'product_id': productId,
+              'movement_type': 'in',
+              'quantity': quantity,
+              'stock_before': stockBefore,
+              'stock_after': stockAfter,
+              'reference_type': 'service_order_cancel',
+              'reference_id': id,
+              'notes': 'Pemulihan sparepart dari pembatalan servis ${rows.first['order_number'] ?? id}',
+              'created_at': now,
+            });
+          }
+        }
+      }
+
+      if (status == 'cancelled') {
         final paidRows = await txn.rawQuery(
           '''
           SELECT LOWER(COALESCE(payment_method, 'cash')) AS payment_method,
