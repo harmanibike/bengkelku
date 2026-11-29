@@ -9,6 +9,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 import 'package:bengkelku_pos/core/auth/auth_session.dart';
 import 'package:bengkelku_pos/core/database/app_database.dart';
 import 'package:bengkelku_pos/features/products/data/product_package_stock_repository.dart';
+import 'package:bengkelku_pos/features/sales/data/sale_repository.dart';
 
 void main() {
   late Directory testDirectory;
@@ -64,8 +65,8 @@ void main() {
     )).single;
     final version = (await db.rawQuery('PRAGMA user_version')).single;
 
-    expect(AppDatabase.currentVersion, 49);
-    expect(version['user_version'], 49);
+    expect(AppDatabase.currentVersion, 50);
+    expect(version['user_version'], 50);
     expect(product['package_tracking_enabled'], 0);
     expect(product['package_unit_name'], isNull);
     expect(await db.query('product_package_containers'), isEmpty);
@@ -121,6 +122,89 @@ void main() {
       ),
       hasLength(2),
     );
+  });
+
+
+  test('sale consumes opened package first and keeps physical ledger reconciled', () async {
+    final productId = await createProduct(stock: 792);
+    final packageRepository = ProductPackageStockRepository();
+    await packageRepository.activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 5,
+      openedPackageQuantity: 72,
+      confirmPhysicalCount: true,
+    );
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-SALE-1',
+      'quantity_received': 792,
+      'quantity_remaining': 792,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+
+    await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 10, 'unit_price': 5000}],
+      paid: 50000,
+    );
+
+    final product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    final open = (await db.query('product_package_containers',
+      where: "product_id = ? AND status = 'open'",
+      whereArgs: [productId])).single;
+    final summary = await packageRepository.getSummary(productId);
+    expect(product['stock'], 782);
+    expect(open['quantity_remaining'], 62);
+    expect(summary['sealed_package_count'], 5);
+    expect(summary['physical_quantity'], 782);
+    expect(summary['is_reconciled'], isTrue);
+    expect(await db.query('product_package_allocations'), hasLength(1));
+  });
+
+  test('sale opens next sealed package automatically and cancellation restores it', () async {
+    final productId = await createProduct(stock: 792);
+    final packageRepository = ProductPackageStockRepository();
+    await packageRepository.activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 5,
+      openedPackageQuantity: 72,
+      confirmPhysicalCount: true,
+    );
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-SALE-2',
+      'quantity_received': 792,
+      'quantity_remaining': 792,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+
+    final saleId = await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 80, 'unit_price': 5000}],
+      paid: 400000,
+    );
+
+    var summary = await packageRepository.getSummary(productId);
+    expect(summary['sealed_package_count'], 4);
+    expect(summary['opened_package_quantity'], 136);
+    expect(summary['physical_quantity'], 712);
+    expect(summary['is_reconciled'], isTrue);
+
+    await SaleRepository().cancelSale(id: saleId, reason: 'Tes pemulihan kemasan');
+    summary = await packageRepository.getSummary(productId);
+    expect(summary['sealed_package_count'], 5);
+    expect(summary['opened_package_quantity'], 72);
+    expect(summary['physical_quantity'], 792);
+    expect(summary['is_reconciled'], isTrue);
   });
 
   test('activation rejects a physical count that differs from system stock atomically', () async {
