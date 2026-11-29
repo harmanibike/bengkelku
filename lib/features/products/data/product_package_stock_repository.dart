@@ -6,8 +6,9 @@ import '../../../core/database/app_database.dart';
 /// Manages the physical package ledger for products that explicitly opt in.
 ///
 /// The ordinary products.stock value remains the canonical base-unit balance.
-/// This repository currently provides safe activation and read-only summaries;
-/// transaction integrations are added separately so legacy flows stay unchanged.
+/// Sale, sale-return, purchase receipt and cancellation integrations use this
+/// ledger inside their existing database transactions. Unsupported mutation
+/// paths are rejected until they can preserve the same physical reconciliation.
 class ProductPackageStockRepository {
   Future<Database> get _db => AppDatabase.instance.database;
 
@@ -59,6 +60,19 @@ class ProductPackageStockRepository {
       }
       if ((product['package_tracking_enabled'] as int? ?? 0) == 1) {
         throw StateError('Pelacakan kemasan produk ini sudah aktif.');
+      }
+
+      final variants = await txn.query(
+        'product_variants',
+        columns: ['id'],
+        where: 'product_id = ?',
+        whereArgs: [productId],
+        limit: 1,
+      );
+      if (variants.isNotEmpty) {
+        throw StateError(
+          'Pelacakan kemasan per produk belum mendukung produk yang memiliki varian stok terpisah. Aktifkan pada produk tanpa varian agar saldo tidak tercampur.',
+        );
       }
 
       final stock = (product['stock'] as num?)?.toInt() ?? 0;
