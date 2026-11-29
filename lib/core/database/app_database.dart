@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 49;
+  static const int currentVersion = 50;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -270,6 +270,37 @@ class AppDatabase {
       )
     ''');
     batch.execute('CREATE INDEX idx_product_package_events_product ON product_package_events(product_id, created_at DESC, id DESC)');
+
+    // Alokasi fisik kemasan untuk transaksi penjualan; dipakai juga untuk
+    // pemulihan pembatalan dan retur sebagian.
+    batch.execute('''
+      CREATE TABLE product_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sale_id INTEGER NOT NULL,
+        sale_item_id INTEGER NOT NULL,
+        container_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK(returned_quantity >= 0 AND returned_quantity <= quantity),
+        opened_by_sale INTEGER NOT NULL DEFAULT 0 CHECK(opened_by_sale IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE RESTRICT,
+        FOREIGN KEY (sale_item_id) REFERENCES sale_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_product_package_allocations_sale ON product_package_allocations(sale_id, sale_item_id, id)');
+    batch.execute('''
+      CREATE TABLE sale_return_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sale_return_item_id INTEGER NOT NULL,
+        package_allocation_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (sale_return_item_id) REFERENCES sale_return_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (package_allocation_id) REFERENCES product_package_allocations(id) ON DELETE RESTRICT
+      )
+    ''');
+
 
     // Varian produk. Stok dan identitas barcode/SKU dikelola terpisah dari produk induk.
     batch.execute('''
@@ -1104,6 +1135,38 @@ class AppDatabase {
         ''');
         await db.execute('CREATE INDEX IF NOT EXISTS idx_product_package_events_product ON product_package_events(product_id, created_at DESC, id DESC)');
       }
+    }
+
+
+    // Jejak alokasi kemasan untuk transaksi penjualan dan retur.
+    if (oldVersion < 50) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS product_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sale_id INTEGER NOT NULL,
+          sale_item_id INTEGER NOT NULL,
+          container_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK(returned_quantity >= 0 AND returned_quantity <= quantity),
+          opened_by_sale INTEGER NOT NULL DEFAULT 0 CHECK(opened_by_sale IN (0, 1)),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE RESTRICT,
+          FOREIGN KEY (sale_item_id) REFERENCES sale_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_product_package_allocations_sale ON product_package_allocations(sale_id, sale_item_id, id)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS sale_return_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sale_return_item_id INTEGER NOT NULL,
+          package_allocation_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (sale_return_item_id) REFERENCES sale_return_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (package_allocation_id) REFERENCES product_package_allocations(id) ON DELETE RESTRICT
+        )
+      ''');
     }
 
     // Checklist pemeriksaan per nota servis; migrasi aditif, nota lama tetap utuh.
