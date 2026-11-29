@@ -2529,6 +2529,91 @@ void main() {
     expect(movements.single['quantity'], 2);
   });
 
+  test('dummy purchase deletion preserves batches referenced by service history', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Rantai Riwayat Servis',
+      'selling_price': 50000,
+      'purchase_price': 20000,
+      'stock': 1,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final purchaseId = await db.insert('purchases', {
+      'invoice_number': 'PO-SERVICE-HISTORY-001',
+      'subtotal': 20000,
+      'total': 20000,
+      'paid': 0,
+      'payment_status': 'unpaid',
+      'status': 'active',
+    });
+    final purchaseItemId = await db.insert('purchase_items', {
+      'purchase_id': purchaseId,
+      'product_id': productId,
+      'product_name': 'Rantai Riwayat Servis',
+      'quantity': 1,
+      'quantity_received': 1,
+      'unit_cost': 20000,
+      'subtotal': 20000,
+    });
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'purchase_id': purchaseId,
+      'purchase_item_id': purchaseItemId,
+      'quantity_received': 1,
+      'quantity_remaining': 1,
+      'unit_cost': 20000,
+    });
+    final serviceId = await db.insert('service_orders', {
+      'order_number': 'SRV-SERVICE-HISTORY-001',
+      'service_status': 'cancelled',
+    });
+    final serviceItemId = await db.insert('service_order_items', {
+      'service_order_id': serviceId,
+      'product_id': productId,
+      'item_name': 'Rantai Riwayat Servis',
+      'item_type': 'part',
+      'quantity': 1,
+      'unit_price': 50000,
+      'subtotal': 50000,
+      'is_active': 0,
+    });
+    await db.insert('service_part_allocations', {
+      'service_order_item_id': serviceItemId,
+      'batch_id': batchId,
+      'quantity': 1,
+      'unit_cost': 20000,
+    });
+
+    await expectLater(
+      PurchaseRepository().deleteDummyPurchase(purchaseId: purchaseId),
+      throwsA(isA<StateError>()),
+    );
+
+    final purchase = (await db.query(
+      'purchases',
+      where: 'id = ?',
+      whereArgs: [purchaseId],
+    )).single;
+    expect(purchase['status'], 'active');
+    expect(
+      await db.query(
+        'inventory_cost_batches',
+        where: 'id = ?',
+        whereArgs: [batchId],
+      ),
+      hasLength(1),
+    );
+    expect(
+      await db.query(
+        'service_part_allocations',
+        where: 'batch_id = ?',
+        whereArgs: [batchId],
+      ),
+      hasLength(1),
+    );
+  });
+
   test('purchase return rejects quantity beyond remaining purchased amount', () async {
     final db = await AppDatabase.instance.database;
     final productId = await db.insert('products', {
