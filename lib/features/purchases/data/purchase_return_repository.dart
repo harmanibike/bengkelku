@@ -360,7 +360,7 @@ class PurchaseReturnRepository {
         var batchRemaining = quantity;
         final sourceBatches = await txn.query(
           'inventory_cost_batches',
-          where: 'product_id = ? AND purchase_item_id = ? AND quantity_remaining > 0',
+          where: 'product_id = ? AND variant_id IS NULL AND purchase_item_id = ? AND quantity_remaining > 0',
           whereArgs: [productId, item['purchase_item_id']],
           orderBy: 'received_at ASC, id ASC',
         );
@@ -368,7 +368,7 @@ class PurchaseReturnRepository {
             ? sourceBatches
             : await txn.query(
                 'inventory_cost_batches',
-                where: 'product_id = ? AND quantity_remaining > 0',
+                where: 'product_id = ? AND variant_id IS NULL AND quantity_remaining > 0',
                 whereArgs: [productId],
                 orderBy: 'received_at ASC, id ASC',
               );
@@ -408,7 +408,7 @@ class PurchaseReturnRepository {
             SELECT COALESCE(SUM(quantity_remaining), 0) AS quantity,
               COALESCE(SUM(quantity_remaining * unit_cost), 0) AS value
             FROM inventory_cost_batches
-            WHERE product_id = ? AND quantity_remaining > 0
+            WHERE product_id = ? AND variant_id IS NULL AND quantity_remaining > 0
           ''', [productId]);
           final remainingQty = (totals.first['quantity'] as num?)?.toInt() ?? 0;
           final remainingValue = (totals.first['value'] as num?)?.toInt() ?? 0;
