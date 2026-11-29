@@ -898,7 +898,7 @@ class ServiceRepository {
               serviceOrderItemId: itemId,
               quantity: quantity,
               stockBefore: stockBefore,
-              createdAt: now.toIso8601String(),
+              createdAt: now,
             );
             final stockAfter = stockBefore - quantity;
             await txn.update(
@@ -957,7 +957,7 @@ class ServiceRepository {
                   txn,
                   serviceOrderItemId: itemId,
                   expectedQuantity: quantity,
-                  createdAt: now.toIso8601String(),
+                  createdAt: now,
                   serviceOrderId: serviceId,
                 );
                 if (!restored) throw StateError('Alokasi wadah sparepart servis tidak ditemukan. Pemulihan dihentikan.');
@@ -1336,7 +1336,7 @@ class ServiceRepository {
               txn,
               serviceOrderItemId: (item['id'] as num).toInt(),
               expectedQuantity: quantity,
-              createdAt: now.toIso8601String(),
+              createdAt: now,
               serviceOrderId: id,
             );
             if (!restored) throw StateError('Alokasi wadah sparepart servis tidak ditemukan. Pembatalan dihentikan.');
