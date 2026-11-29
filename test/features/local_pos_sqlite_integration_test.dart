@@ -2825,4 +2825,91 @@ void main() {
     expect(variant['stock'], 3);
   });
 
+
+  test('service cancellation restores active sparepart stock and FIFO batches once', () async {
+    final db = await AppDatabase.instance.database;
+    final (customerId, bicycleId) = await createRegisteredCustomerAndBicycle(db);
+    final productId = await db.insert('products', {
+      'name': 'Kampas Rem Uji Pembatalan Servis',
+      'selling_price': 20000,
+      'purchase_price': 10000,
+      'stock': 5,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'quantity_received': 5,
+      'quantity_remaining': 5,
+      'unit_cost': 10000,
+      'received_at': DateTime(2026, 1, 1).toIso8601String(),
+    });
+    final service = ServiceRepository();
+    final serviceId = await service.createServiceOrder(
+      customerId: customerId,
+      bicycleId: bicycleId,
+      complaint: 'Uji pemulihan stok sparepart',
+      laborCost: 30000,
+      items: [
+        {'product_id': productId, 'quantity': 2, 'unit_price': 20000},
+      ],
+    );
+
+    var product = (await db.query(
+      'products',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [productId],
+    )).single;
+    var batch = (await db.query(
+      'inventory_cost_batches',
+      columns: ['quantity_remaining'],
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    expect(product['stock'], 3);
+    expect(batch['quantity_remaining'], 3);
+
+    await service.updateServiceStatus(id: serviceId, status: 'cancelled');
+
+    product = (await db.query(
+      'products',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [productId],
+    )).single;
+    batch = (await db.query(
+      'inventory_cost_batches',
+      columns: ['quantity_remaining'],
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    expect(product['stock'], 5);
+    expect(batch['quantity_remaining'], 5);
+    expect(
+      await db.query(
+        'stock_movements',
+        where: "reference_type = 'service_order_cancel' AND reference_id = ?",
+        whereArgs: [serviceId],
+      ),
+      hasLength(1),
+    );
+
+    await service.updateServiceStatus(id: serviceId, status: 'cancelled');
+    product = (await db.query(
+      'products',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [productId],
+    )).single;
+    batch = (await db.query(
+      'inventory_cost_batches',
+      columns: ['quantity_remaining'],
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    expect(product['stock'], 5);
+    expect(batch['quantity_remaining'], 5);
+  });
+
 }
