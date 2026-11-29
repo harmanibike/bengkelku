@@ -787,6 +787,23 @@ class PurchaseReturnRepository {
         if (containers.isEmpty || (containers.first['quantity_remaining'] as num?)?.toInt() != expectedQuantity || containers.first['status']?.toString() != expectedStatus) {
           throw StateError('Wadah retur sudah berubah setelah retur dibuat. Pembatalan ditolak agar tidak mengembalikan stok dua kali.');
         }
+        final returnEvents = await txn.query('product_package_events',
+          columns: ['id'],
+          where: "container_id = ? AND reference_type = 'purchase_return' AND reference_id = ?",
+          whereArgs: [containerId, returnId],
+          orderBy: 'id DESC',
+          limit: 1);
+        if (returnEvents.isEmpty) {
+          throw StateError('Riwayat event retur wadah tidak ditemukan. Pembatalan dihentikan.');
+        }
+        final laterEvents = await txn.query('product_package_events',
+          columns: ['id'],
+          where: 'container_id = ? AND id > ?',
+          whereArgs: [containerId, returnEvents.first['id']],
+          limit: 1);
+        if (laterEvents.isNotEmpty) {
+          throw StateError('Wadah sudah memiliki aktivitas setelah retur. Batalkan aktivitas berikutnya terlebih dahulu sebelum membatalkan retur ini.');
+        }
       }
       for (final allocation in packageAllocations) {
         final containerId = (allocation['container_id'] as num).toInt();
