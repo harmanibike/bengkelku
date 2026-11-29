@@ -304,21 +304,35 @@ class PurchaseReturnRepository {
           JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
           WHERE pri.purchase_item_id = ? AND pr.status = 'active'
         ''', [entry.key]);
-        final alreadyReturned = returnedRows.first['total'] as int? ?? 0;
+        final alreadyReturned = (returnedRows.first['total'] as num?)?.toInt() ?? 0;
         final available = received - alreadyReturned;
         if (quantity > available) {
           throw StateError('Retur ${item['product_name']} melebihi jumlah yang sudah diterima dan belum diretur ($available).');
         }
+        final orderedQuantity = (item['quantity'] as num?)?.toInt() ?? 0;
+        if (orderedQuantity <= 0) {
+          throw StateError('Jumlah pesanan ${item['product_name']} tidak valid untuk menghitung nilai retur.');
+        }
         final unitCost = (item['unit_cost'] as num?)?.toInt() ?? 0;
+        final lineSubtotal = (item['subtotal'] as num?)?.toInt() ??
+            orderedQuantity * unitCost - ((item['discount'] as num?)?.toInt() ?? 0);
+        // Alokasikan nilai bersih baris (setelah diskon barang) berdasarkan
+        // jumlah kumulatif yang diretur. Cara ini menjaga total seluruh retur
+        // bertahap tepat sama dengan subtotal faktur, tanpa selisih pembulatan.
+        final previousReturnedValue =
+            (lineSubtotal * alreadyReturned + orderedQuantity ~/ 2) ~/ orderedQuantity;
+        final nextReturnedValue =
+            (lineSubtotal * (alreadyReturned + quantity) + orderedQuantity ~/ 2) ~/ orderedQuantity;
+        final returnSubtotal = nextReturnedValue - previousReturnedValue;
         final productId = item['product_id'] as int?;
-        total += quantity * unitCost;
+        total += returnSubtotal;
         selected.add({
           'purchase_item_id': entry.key,
           'product_id': productId,
           'product_name': item['product_name'],
           'quantity': quantity,
           'unit_cost': unitCost,
-          'subtotal': quantity * unitCost,
+          'subtotal': returnSubtotal,
         });
       }
       if (selected.isEmpty) throw ArgumentError('Jumlah retur harus lebih dari nol.');
