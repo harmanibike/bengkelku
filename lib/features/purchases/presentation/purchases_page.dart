@@ -506,11 +506,19 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final items = await _purchases.getPurchaseItems(purchaseId);
     if (!mounted) return;
     final controllers = <int, TextEditingController>{};
+    final sealedControllers = <int, TextEditingController>{};
+    final looseControllers = <int, TextEditingController>{};
     for (final item in items) {
       final id = (item['id'] as num).toInt();
       final ordered = (item['quantity'] as num?)?.toInt() ?? 0;
       final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
-      if (ordered > received) controllers[id] = TextEditingController();
+      if (ordered > received) {
+        controllers[id] = TextEditingController();
+        if ((item['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          sealedControllers[id] = TextEditingController();
+          looseControllers[id] = TextEditingController();
+        }
+      }
     }
     if (controllers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -518,7 +526,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
       );
       return;
     }
-    final quantities = await showDialog<Map<int, int>>(
+    final receiptResult = await showDialog<Map<String, Object?>>(
       context: context,
       builder: (dialogContext) {
         String? error;
@@ -552,6 +560,23 @@ class _PurchasesPageState extends State<PurchasesPage> {
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(labelText: 'Diterima sekarang', isDense: true, border: OutlineInputBorder()),
                             ),
+                            if (sealedControllers.containsKey(id)) ...[
+                              const SizedBox(height: 6),
+                              Text('Rincian fisik: 1 ${item['package_unit_name'] ?? 'kemasan'} = ${item['package_size']} ${item['base_unit_name'] ?? 'satuan'}',
+                                style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                              const SizedBox(height: 4),
+                              TextField(
+                                controller: sealedControllers[id],
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(labelText: 'Jumlah kemasan utuh diterima', isDense: true, border: OutlineInputBorder()),
+                              ),
+                              const SizedBox(height: 4),
+                              TextField(
+                                controller: looseControllers[id],
+                                keyboardType: TextInputType.number,
+                                decoration: InputDecoration(labelText: 'Jumlah barang lepas (${item['base_unit_name'] ?? 'satuan dasar'})', isDense: true, border: const OutlineInputBorder()),
+                              ),
+                            ],
                           ],
                         ),
                       );
@@ -578,11 +603,33 @@ class _PurchasesPageState extends State<PurchasesPage> {
                     final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
                     return entry.value > ordered - received;
                   });
+                  final breakdowns = <int, Map<String, int>>{};
+                  var invalidBreakdown = false;
+                  for (final entry in values.entries) {
+                    if (!sealedControllers.containsKey(entry.key)) continue;
+                    final sealed = int.tryParse(sealedControllers[entry.key]!.text.trim());
+                    final loose = int.tryParse(looseControllers[entry.key]!.text.trim());
+                    final item = items.firstWhere((value) => (value['id'] as num).toInt() == entry.key);
+                    final packageSize = (item['package_size'] as num?)?.toInt() ?? 0;
+                    if (sealed == null || loose == null || sealed < 0 || loose < 0 ||
+                        packageSize <= 0 || sealed * packageSize + loose != entry.value) {
+                      invalidBreakdown = true;
+                      break;
+                    }
+                    breakdowns[entry.key] = {'sealedPackages': sealed, 'looseQuantity': loose};
+                  }
                   if (values.isEmpty || invalid) {
                     setDialogState(() => error = 'Isi minimal satu jumlah dan jangan melebihi sisa pesanan.');
                     return;
                   }
-                  Navigator.pop(dialogContext, values);
+                  if (invalidBreakdown) {
+                    setDialogState(() => error = 'Rincian kemasan utuh dan barang lepas wajib diisi dan jumlahnya harus sama dengan jumlah diterima.');
+                    return;
+                  }
+                  Navigator.pop(dialogContext, {
+                    'quantities': values,
+                    'packageBreakdowns': breakdowns,
+                  });
                 },
                 child: const Text('Simpan Penerimaan'),
               ),
@@ -594,9 +641,21 @@ class _PurchasesPageState extends State<PurchasesPage> {
     for (final controller in controllers.values) {
       controller.dispose();
     }
-    if (quantities == null || !mounted) return;
+    for (final controller in sealedControllers.values) {
+      controller.dispose();
+    }
+    for (final controller in looseControllers.values) {
+      controller.dispose();
+    }
+    if (receiptResult == null || !mounted) return;
+    final quantities = receiptResult['quantities'] as Map<int, int>;
+    final packageBreakdowns = receiptResult['packageBreakdowns'] as Map<int, Map<String, int>>;
     try {
-      await _purchases.receivePurchaseItems(purchaseId: purchaseId, receivedQuantities: quantities);
+      await _purchases.receivePurchaseItems(
+        purchaseId: purchaseId,
+        receivedQuantities: quantities,
+        packageBreakdowns: packageBreakdowns,
+      );
       await _reload();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
