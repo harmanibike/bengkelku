@@ -3508,7 +3508,7 @@ void main() {
     expect(restored['quantity_remaining'], 10);
   });
 
-  test('tracked package products cannot be consumed as service parts before service allocations exist', () async {
+  test('tracked package service part consumes a container and cancellation restores it', () async {
     final db = await AppDatabase.instance.database;
     final productId = await db.insert('products', {
       'name': 'Pedal Uji Servis',
@@ -3527,28 +3527,51 @@ void main() {
       openedPackageQuantity: 0,
       confirmPhysicalCount: true,
     );
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-SERVICE-PACKAGE',
+      'quantity_received': 10,
+      'quantity_remaining': 10,
+      'unit_cost': 100,
+      'received_at': DateTime.now().toIso8601String(),
+    });
 
-    await expectLater(
-      ServiceRepository().createServiceOrder(
-        guestCustomerName: 'Pelanggan Uji Servis',
-        guestBicycleBrand: 'Lokal',
-        complaint: 'Pemeriksaan pedal',
-        items: [{
-          'product_id': productId,
-          'quantity': 1,
-          'unit_price': 200,
-        }],
-      ),
-      throwsA(isA<StateError>()),
+    final serviceId = await ServiceRepository().createServiceOrder(
+      guestCustomerName: 'Pelanggan Uji Servis',
+      guestBicycleBrand: 'Lokal',
+      complaint: 'Pemeriksaan pedal',
+      items: [{
+        'product_id': productId,
+        'quantity': 1,
+        'unit_price': 200,
+      }],
     );
-    final product = (await db.query('products',
+
+    var product = (await db.query('products',
       where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    var summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(product['stock'], 9);
+    expect(summary['physical_quantity'], 9);
+    expect(summary['opened_package_quantity'], 9);
+    expect(await db.query('service_part_package_allocations'), hasLength(1));
+
+    await ServiceRepository().updateServiceStatus(
+      id: serviceId,
+      status: 'cancelled',
+      note: 'Pembatalan uji alokasi kemasan',
+    );
+
+    product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    summary = await ProductPackageStockRepository().getSummary(productId);
     expect(product['stock'], 10);
-    expect(await db.query('service_orders'), isEmpty);
-    expect(await db.query('service_order_items'), isEmpty);
-    final summary = await ProductPackageStockRepository().getSummary(productId);
     expect(summary['physical_quantity'], 10);
     expect(summary['sealed_package_count'], 1);
+    expect(summary['is_reconciled'], isTrue);
+    final container = (await db.query('product_package_containers',
+      where: 'product_id = ?', whereArgs: [productId], limit: 1)).single;
+    expect(container['status'], 'sealed');
+    expect(container['quantity_remaining'], 10);
   });
 
 }
