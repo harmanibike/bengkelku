@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:bengkelku/features/purchases/data/purchase_quantity_converter.dart';
+import 'package:bengkelku_pos/features/purchases/data/purchase_quantity_converter.dart';
 
 void main() {
   group('purchaseQuantityToBaseUnits', () {
