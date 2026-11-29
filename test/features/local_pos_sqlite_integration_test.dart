@@ -2735,4 +2735,94 @@ void main() {
     expect(summary['service_gross_profit_amount'], 90000);
   });
 
+
+  test('cancelling parent purchase return recalculates cost without variant batches', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {
+      'name': 'Pemasok Uji Isolasi Retur',
+    });
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Uji Retur',
+      'purchase_price': 10000,
+      'selling_price': 20000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Varian Uji',
+      'purchase_price': 5000,
+      'selling_price': 15000,
+      'stock': 3,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'INV-UJI-RETUR-INDUK',
+      supplierId: supplierId,
+      items: [
+        {
+          'product_id': productId,
+          'product_name': 'Produk Induk Uji Retur',
+          'quantity': 2,
+          'unit_cost': 10000,
+          'discount': 0,
+        },
+      ],
+    );
+    final purchaseItem = (await db.query(
+      'purchase_items',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+      limit: 1,
+    )).single;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {purchaseItem['id'] as int: 2},
+    );
+
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'quantity_received': 3,
+      'quantity_remaining': 3,
+      'unit_cost': 5000,
+      'received_at': DateTime(2026, 1, 1).toIso8601String(),
+    });
+
+    final returns = PurchaseReturnRepository();
+    final returnId = await returns.createReturn(
+      purchaseId: purchaseId,
+      returnNumber: 'PR-UJI-RETUR-INDUK',
+      quantities: {purchaseItem['id'] as int: 1},
+    );
+    await returns.cancelReturn(
+      returnId: returnId,
+      reason: 'Uji pemulihan retur produk induk',
+    );
+
+    final parent = (await db.query(
+      'products',
+      columns: ['purchase_price', 'stock'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    )).single;
+    final variant = (await db.query(
+      'product_variants',
+      columns: ['purchase_price', 'stock'],
+      where: 'id = ?',
+      whereArgs: [variantId],
+      limit: 1,
+    )).single;
+
+    expect(parent['purchase_price'], 10000);
+    expect(parent['stock'], 2);
+    expect(variant['purchase_price'], 5000);
+    expect(variant['stock'], 3);
+  });
+
 }
