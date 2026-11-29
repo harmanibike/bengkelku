@@ -127,6 +127,7 @@ class ServicePartPackageAllocationRepository {
     required int expectedQuantity,
     required String createdAt,
     required int serviceOrderId,
+    bool allowLaterSameOrderEvents = false,
   }) async {
     final allocations = await txn.query(
       'service_part_package_allocations',
@@ -179,13 +180,34 @@ class ServicePartPackageAllocationRepository {
       if (allocationEvents.isEmpty) {
         throw StateError('Riwayat pemakaian wadah servis tidak ditemukan.');
       }
-      final laterEvents = await txn.query(
-        'product_package_events',
-        columns: ['id'],
-        where: 'container_id = ? AND id > ?',
-        whereArgs: [containerId, allocationEvents.first['id']],
-        limit: 1,
-      );
+      final laterEvents = allowLaterSameOrderEvents
+          ? await txn.rawQuery('''
+              SELECT id FROM product_package_events
+              WHERE container_id = ? AND id > ?
+                AND NOT (
+                  (reference_type = 'service_part_package_allocation'
+                    AND reference_id IN (
+                      SELECT a.id
+                      FROM service_part_package_allocations a
+                      JOIN service_order_items i ON i.id = a.service_order_item_id
+                      WHERE i.service_order_id = ?
+                    ))
+                  OR
+                  (reference_type = 'service_part_restore'
+                    AND reference_id IN (
+                      SELECT i.id FROM service_order_items i
+                      WHERE i.service_order_id = ?
+                    ))
+                )
+              LIMIT 1
+            ''', [containerId, allocationEvents.first['id'], serviceOrderId, serviceOrderId])
+          : await txn.query(
+              'product_package_events',
+              columns: ['id'],
+              where: 'container_id = ? AND id > ?',
+              whereArgs: [containerId, allocationEvents.first['id']],
+              limit: 1,
+            );
       if (laterEvents.isNotEmpty) {
         throw StateError(
           'Wadah sparepart memiliki aktivitas setelah dipakai servis. '
