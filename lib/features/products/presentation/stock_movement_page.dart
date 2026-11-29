@@ -156,12 +156,6 @@ class _StockMovementPageState extends State<StockMovementPage> {
                       final after = (row['stock_after'] as num?)?.toInt() ?? 0;
                       final unit = row['product_unit']?.toString() ?? 'pcs';
                       final notes = row['notes']?.toString();
-                      final incoming = row['movement_type']?.toString() == 'in';
-                      final qty = (row['quantity'] as num?)?.toInt() ?? 0;
-                      final before = (row['stock_before'] as num?)?.toInt() ?? 0;
-                      final after = (row['stock_after'] as num?)?.toInt() ?? 0;
-                      final unit = row['product_unit']?.toString() ?? 'pcs';
-                      final notes = row['notes']?.toString();
                       final containerId = row['container_id'];
                       final containerStatus = row['current_container_status']?.toString();
                       final subtitle = isPackage
