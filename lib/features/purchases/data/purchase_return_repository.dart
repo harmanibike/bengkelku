@@ -264,6 +264,31 @@ class PurchaseReturnRepository {
     });
   }
 
+  /// Membagi diskon tingkat faktur ke setiap baris secara proporsional.
+  /// Sisa terbesar memastikan seluruh diskon teralokasi tanpa selisih rupiah.
+  List<int> _allocateInvoiceDiscount(List<int> lineSubtotals, int discount) {
+    final subtotal = lineSubtotals.fold<int>(0, (sum, value) => sum + value);
+    if (discount <= 0 || subtotal <= 0) {
+      return List<int>.filled(lineSubtotals.length, 0);
+    }
+    final allocations = <int>[];
+    final remainders = <int>[];
+    var allocated = 0;
+    for (final value in lineSubtotals) {
+      final numerator = discount * value;
+      final base = numerator ~/ subtotal;
+      allocations.add(base);
+      remainders.add(numerator % subtotal);
+      allocated += base;
+    }
+    final order = List<int>.generate(lineSubtotals.length, (index) => index)
+      ..sort((a, b) => remainders[b].compareTo(remainders[a]));
+    for (var index = 0; index < discount - allocated; index++) {
+      allocations[order[index % order.length]]++;
+    }
+    return allocations;
+  }
+
   Future<int> createReturn({
     required int purchaseId,
     required String returnNumber,
@@ -281,9 +306,26 @@ class PurchaseReturnRepository {
     final db = await _db;
     return db.transaction((txn) async {
       final purchase = await txn.query('purchases',
-        columns: ['id', 'invoice_number', 'status'], where: 'id = ?', whereArgs: [purchaseId], limit: 1);
+        columns: ['id', 'invoice_number', 'status', 'discount'], where: 'id = ?', whereArgs: [purchaseId], limit: 1);
       if (purchase.isEmpty) throw StateError('Faktur pembelian tidak ditemukan.');
       if (purchase.first['status']?.toString() == 'cancelled') throw StateError('Faktur pembelian sudah dibatalkan.');
+      final allItems = await txn.query(
+        'purchase_items',
+        where: 'purchase_id = ?',
+        whereArgs: [purchaseId],
+        orderBy: 'id ASC',
+      );
+      final lineSubtotals = allItems.map((item) =>
+        (item['subtotal'] as num?)?.toInt() ??
+        ((item['quantity'] as num?)?.toInt() ?? 0) * ((item['unit_cost'] as num?)?.toInt() ?? 0) -
+        ((item['discount'] as num?)?.toInt() ?? 0),
+      ).toList();
+      final invoiceDiscount = (purchase.first['discount'] as num?)?.toInt() ?? 0;
+      final allocatedInvoiceDiscounts = _allocateInvoiceDiscount(lineSubtotals, invoiceDiscount);
+      final invoiceDiscountByItemId = <int, int>{
+        for (var index = 0; index < allItems.length; index++)
+          (allItems[index]['id'] as num).toInt(): allocatedInvoiceDiscounts[index],
+      };
 
       var total = 0;
       final selected = <Map<String, Object?>>[];
@@ -304,21 +346,36 @@ class PurchaseReturnRepository {
           JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
           WHERE pri.purchase_item_id = ? AND pr.status = 'active'
         ''', [entry.key]);
-        final alreadyReturned = returnedRows.first['total'] as int? ?? 0;
+        final alreadyReturned = (returnedRows.first['total'] as num?)?.toInt() ?? 0;
         final available = received - alreadyReturned;
         if (quantity > available) {
           throw StateError('Retur ${item['product_name']} melebihi jumlah yang sudah diterima dan belum diretur ($available).');
         }
+        final orderedQuantity = (item['quantity'] as num?)?.toInt() ?? 0;
+        if (orderedQuantity <= 0) {
+          throw StateError('Jumlah pesanan ${item['product_name']} tidak valid untuk menghitung nilai retur.');
+        }
         final unitCost = (item['unit_cost'] as num?)?.toInt() ?? 0;
+        final grossLineSubtotal = (item['subtotal'] as num?)?.toInt() ??
+            orderedQuantity * unitCost - ((item['discount'] as num?)?.toInt() ?? 0);
+        final lineSubtotal = grossLineSubtotal - (invoiceDiscountByItemId[entry.key] ?? 0);
+        // Diskon faktur dialokasikan proporsional ke semua baris dengan metode
+        // sisa terbesar, sama seperti pembentukan HPP pembelian. Nilai retur
+        // lalu dihitung kumulatif agar retur parsial tidak melebihi nilai bersih.
+        final previousReturnedValue =
+            (lineSubtotal * alreadyReturned + orderedQuantity ~/ 2) ~/ orderedQuantity;
+        final nextReturnedValue =
+            (lineSubtotal * (alreadyReturned + quantity) + orderedQuantity ~/ 2) ~/ orderedQuantity;
+        final returnSubtotal = nextReturnedValue - previousReturnedValue;
         final productId = item['product_id'] as int?;
-        total += quantity * unitCost;
+        total += returnSubtotal;
         selected.add({
           'purchase_item_id': entry.key,
           'product_id': productId,
           'product_name': item['product_name'],
           'quantity': quantity,
           'unit_cost': unitCost,
-          'subtotal': quantity * unitCost,
+          'subtotal': returnSubtotal,
         });
       }
       if (selected.isEmpty) throw ArgumentError('Jumlah retur harus lebih dari nol.');
