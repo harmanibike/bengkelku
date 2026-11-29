@@ -114,12 +114,52 @@ class ProductPackageAllocationRepository {
   }
 
   static Future<bool> restoreReturnAllocations(Transaction txn, {
-    required int saleItemId, required int returnItemId,
+    required int productId, required int saleItemId, required int returnItemId,
     required int saleReturnId, required int quantity, required String createdAt,
   }) async {
     final allocations = await txn.query('product_package_allocations',
       where: 'sale_item_id = ?', whereArgs: [saleItemId], orderBy: 'id ASC');
-    if (allocations.isEmpty) return false;
+    if (allocations.isEmpty) {
+      final products = await txn.query('products',
+        columns: ['package_tracking_enabled', 'package_size'],
+        where: 'id = ?', whereArgs: [productId], limit: 1);
+      if (products.isEmpty ||
+          (products.first['package_tracking_enabled'] as int? ?? 0) != 1) {
+        return false;
+      }
+      final packageSize = products.first['package_size'] as int? ?? 0;
+      if (packageSize <= 0) {
+        throw StateError('Ukuran kemasan produk tidak valid untuk retur penjualan lama.');
+      }
+      // Penjualan lama terjadi sebelum pelacakan kemasan aktif sehingga tidak
+      // memiliki alokasi wadah asal. Catat barang kembali sebagai stok lepas
+      // dalam wadah retur tersendiri; jangan mengarang asal kemasannya.
+      var remainingLegacy = quantity;
+      while (remainingLegacy > 0) {
+        final restored = remainingLegacy < packageSize ? remainingLegacy : packageSize;
+        final containerId = await txn.insert('product_package_containers', {
+          'product_id': productId,
+          'package_size': packageSize,
+          'quantity_remaining': restored,
+          'status': 'open',
+          'opened_at': createdAt,
+          'created_at': createdAt,
+          'updated_at': createdAt,
+        });
+        await txn.insert('product_package_events', {
+          'product_id': productId,
+          'container_id': containerId,
+          'event_type': 'legacy_sale_return_restore',
+          'quantity': restored,
+          'reference_type': 'sale_return',
+          'reference_id': saleReturnId,
+          'notes': 'Retur dari penjualan sebelum pelacakan kemasan diaktifkan; asal wadah tidak tersedia.',
+          'created_at': createdAt,
+        });
+        remainingLegacy -= restored;
+      }
+      return true;
+    }
     var remaining = quantity;
     for (final allocation in allocations) {
       if (remaining <= 0) break;
@@ -136,9 +176,11 @@ class ProductPackageAllocationRepository {
       final packageSize = container['package_size'] as int? ?? 0;
       final restored = (container['quantity_remaining'] as int? ?? 0) + take;
       if (restored > packageSize) throw StateError('Retur melebihi kapasitas wadah kemasan asal.');
+      final reseal = (allocation['opened_by_sale'] as int? ?? 0) == 1 && restored == packageSize;
       await txn.update('product_package_containers', {
-        'quantity_remaining': restored, 'status': 'open',
-        'opened_at': container['opened_at'] ?? createdAt, 'updated_at': createdAt,
+        'quantity_remaining': restored, 'status': reseal ? 'sealed' : 'open',
+        'opened_at': reseal ? null : (container['opened_at'] ?? createdAt),
+        'updated_at': createdAt,
       }, where: 'id = ?', whereArgs: [containerId]);
       await txn.update('product_package_allocations',
         {'returned_quantity': alreadyReturned + take},
