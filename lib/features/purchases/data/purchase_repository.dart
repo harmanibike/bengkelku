@@ -610,6 +610,27 @@ class PurchaseRepository {
         whereArgs: [purchaseId],
         orderBy: 'id ASC',
       );
+      final trackedPurchaseItems = await txn.rawQuery('''
+        SELECT pi.id, pi.product_id, pi.quantity_received
+        FROM purchase_items pi
+        JOIN products p ON p.id = pi.product_id
+        WHERE pi.purchase_id = ?
+          AND pi.variant_id IS NULL
+          AND p.package_tracking_enabled = 1
+          AND pi.quantity_received > 0
+      ''', [purchaseId]);
+      for (final item in trackedPurchaseItems) {
+        final itemId = (item['id'] as num).toInt();
+        final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
+        final sourceQuantity = sourceContainers
+            .where((container) =>
+                (container['source_purchase_item_id'] as num?)?.toInt() == itemId)
+            .fold<int>(0, (sum, container) =>
+                sum + ((container['source_quantity'] as num?)?.toInt() ?? 0));
+        if (sourceQuantity != received) {
+          throw StateError('Riwayat kemasan untuk barang faktur ini tidak lengkap. Pembatalan otomatis dihentikan agar saldo fisik tidak rusak.');
+        }
+      }
       for (final container in sourceContainers) {
         final allocations = await txn.query(
           'product_package_allocations',
