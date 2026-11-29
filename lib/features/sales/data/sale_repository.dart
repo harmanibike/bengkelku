@@ -7,6 +7,7 @@ import '../../../core/auth/activity_log_repository.dart';
 import '../../../core/auth/auth_session.dart';
 import '../../../core/notifications/stock_reminder_notification_service.dart';
 import '../../settings/data/sync_outbox_repository.dart';
+import '../../products/data/product_package_allocation_repository.dart';
 
 class SaleRepository {
   Future<Database> get _db => AppDatabase.instance.database;
@@ -266,6 +267,15 @@ class SaleRepository {
         });
 
         if (item['tracks_stock'] == true) {
+          await ProductPackageAllocationRepository.consumeForSale(
+            txn,
+            productId: product['id'] as int,
+            saleId: saleId,
+            saleItemId: saleItemId,
+            quantity: quantity,
+            stockBefore: item['stock_before'] as int,
+            createdAt: now.toIso8601String(),
+          );
           final batchCost = await _consumeCostBatches(
             txn,
             productId: product['id'] as int,
@@ -595,6 +605,9 @@ class SaleRepository {
         orderBy: 'id ASC',
       );
       final now = DateTime.now().toIso8601String();
+      await ProductPackageAllocationRepository.restoreSaleAllocations(
+        txn, saleId: id, createdAt: now,
+      );
       final batchAllocations = await txn.query(
         'sale_batch_allocations',
         where: 'sale_id = ?',
