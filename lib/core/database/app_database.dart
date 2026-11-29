@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 48;
+  static const int currentVersion = 49;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -225,6 +225,10 @@ class AppDatabase {
         stock INTEGER NOT NULL DEFAULT 0,
         minimum_stock INTEGER NOT NULL DEFAULT 0,
         track_stock INTEGER NOT NULL DEFAULT 1,
+        package_tracking_enabled INTEGER NOT NULL DEFAULT 0,
+        package_unit_name TEXT,
+        package_size INTEGER,
+        base_unit_name TEXT,
         description TEXT,
         image_path TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
@@ -232,6 +236,40 @@ class AppDatabase {
         updated_at TEXT
       )
     ''');
+
+    // Saldo fisik kemasan per produk; tidak mengubah stok satuan dasar.
+    batch.execute('''
+      CREATE TABLE product_package_containers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        package_size INTEGER NOT NULL CHECK(package_size > 0),
+        quantity_remaining INTEGER NOT NULL CHECK(quantity_remaining >= 0 AND quantity_remaining <= package_size),
+        status TEXT NOT NULL CHECK(status IN ('sealed', 'open', 'empty')),
+        opened_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_product_package_containers_stock ON product_package_containers(product_id, status, id)');
+    batch.execute('''
+      CREATE TABLE product_package_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        container_id INTEGER,
+        event_type TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 0,
+        stock_before INTEGER NOT NULL DEFAULT 0,
+        stock_after INTEGER NOT NULL DEFAULT 0,
+        reference_type TEXT,
+        reference_id INTEGER,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE SET NULL
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_product_package_events_product ON product_package_events(product_id, created_at DESC, id DESC)');
 
     // Varian produk. Stok dan identitas barcode/SKU dikelola terpisah dari produk induk.
     batch.execute('''
@@ -1013,6 +1051,60 @@ class AppDatabase {
     int oldVersion,
     int newVersion,
   ) async {
+
+    // Pelacakan kemasan per produk. Migrasi aditif; saldo lama tidak dikonversi otomatis.
+    if (oldVersion < 49) {
+      final productTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'products' LIMIT 1",
+      );
+      if (productTable.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(products)');
+        final names = columns.map((column) => column['name']?.toString()).toSet();
+        final additions = <String, String>{
+          'package_tracking_enabled': 'INTEGER NOT NULL DEFAULT 0',
+          'package_unit_name': 'TEXT',
+          'package_size': 'INTEGER',
+          'base_unit_name': 'TEXT',
+        };
+        for (final entry in additions.entries) {
+          if (!names.contains(entry.key)) {
+            await db.execute('ALTER TABLE products ADD COLUMN ${entry.key} ${entry.value}');
+          }
+        }
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS product_package_containers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            package_size INTEGER NOT NULL CHECK(package_size > 0),
+            quantity_remaining INTEGER NOT NULL CHECK(quantity_remaining >= 0 AND quantity_remaining <= package_size),
+            status TEXT NOT NULL CHECK(status IN ('sealed', 'open', 'empty')),
+            opened_at TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+          )
+        ''');
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_product_package_containers_stock ON product_package_containers(product_id, status, id)');
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS product_package_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            container_id INTEGER,
+            event_type TEXT NOT NULL,
+            quantity INTEGER NOT NULL DEFAULT 0,
+            stock_before INTEGER NOT NULL DEFAULT 0,
+            stock_after INTEGER NOT NULL DEFAULT 0,
+            reference_type TEXT,
+            reference_id INTEGER,
+            notes TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+            FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE SET NULL
+          )
+        ''');
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_product_package_events_product ON product_package_events(product_id, created_at DESC, id DESC)');
+      }
+    }
 
     // Checklist pemeriksaan per nota servis; migrasi aditif, nota lama tetap utuh.
     if (oldVersion < 47) {
