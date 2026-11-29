@@ -399,9 +399,12 @@ class PurchaseReturnRepository {
         final productId = item['product_id'] as int?;
         if (productId == null) continue;
         final products = await txn.query('products',
-          columns: ['stock', 'track_stock', 'purchase_price'],
+          columns: ['stock', 'track_stock', 'purchase_price', 'package_tracking_enabled'],
           where: 'id = ?', whereArgs: [productId], limit: 1);
         if (products.isEmpty || (products.first['track_stock'] as int? ?? 1) != 1) continue;
+        if ((products.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          throw StateError('Retur pembelian untuk produk dengan pelacakan kemasan belum dapat diproses. Tunggu hingga alokasi kemasan retur tersedia agar stok fisik tidak berubah sepihak.');
+        }
         await txn.update(
           'purchase_return_items',
           {'stock_deducted': 1},
@@ -673,12 +676,15 @@ class PurchaseReturnRepository {
       for (final entry in restoreByProduct.entries) {
         final products = await txn.query(
           'products',
-          columns: ['stock'],
+          columns: ['stock', 'package_tracking_enabled'],
           where: 'id = ?',
           whereArgs: [entry.key],
           limit: 1,
         );
         if (products.isEmpty) throw StateError('Produk retur tidak ditemukan.');
+        if ((products.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          throw StateError('Pembatalan retur untuk produk dengan pelacakan kemasan belum didukung. Audit wadah fisik terlebih dahulu.');
+        }
         final before = (products.first['stock'] as num?)?.toInt() ?? 0;
         final after = before + entry.value;
         await txn.update('products', {
