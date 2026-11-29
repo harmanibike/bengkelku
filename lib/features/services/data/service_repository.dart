@@ -232,6 +232,9 @@ class ServiceRepository {
           throw StateError('Sparepart tidak ditemukan atau sudah tidak aktif.');
         }
         final product = productRows.first;
+        if ((product['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          throw StateError('Pemakaian sparepart dengan pelacakan kemasan belum didukung. Gunakan produk non-pelacakan kemasan sampai alokasi kemasan servis tersedia.');
+        }
         final tracked = (product['track_stock'] as int? ?? 0) == 1;
         final stockBefore = product['stock'] as int? ?? 0;
         final name = product['name']?.toString() ?? 'Sparepart';
@@ -672,7 +675,7 @@ class ServiceRepository {
       if (requestType == 'add') {
         final products = await txn.query(
           'products',
-          columns: ['id', 'name', 'is_active', 'selling_price', 'stock', 'track_stock'],
+          columns: ['id', 'name', 'is_active', 'selling_price', 'stock', 'track_stock', 'package_tracking_enabled'],
           where: 'id = ?',
           whereArgs: [productId],
           limit: 1,
@@ -681,6 +684,9 @@ class ServiceRepository {
           throw StateError('Sparepart tidak ditemukan atau tidak aktif.');
         }
         final product = products.first;
+        if ((product['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          throw StateError('Usulan sparepart untuk produk dengan pelacakan kemasan belum didukung.');
+        }
         final tracked = (product['track_stock'] as int? ?? 0) == 1;
         final availableStock = (product['stock'] as int? ?? 0);
         if (tracked && availableStock <= 0) {
@@ -830,6 +836,9 @@ class ServiceRepository {
           );
           if (products.isEmpty) throw StateError('Sparepart tidak ditemukan atau tidak aktif.');
           final product = products.first;
+          if ((product['package_tracking_enabled'] as num?)?.toInt() == 1) {
+            throw StateError('Persetujuan sparepart dengan pelacakan kemasan belum didukung.');
+          }
           final tracked = (product['track_stock'] as int? ?? 0) == 1;
           final stockBefore = product['stock'] as int? ?? 0;
           final itemName = product['name']?.toString() ?? request['item_name']?.toString() ?? 'Sparepart';
@@ -919,6 +928,10 @@ class ServiceRepository {
               whereArgs: [productId],
               limit: 1,
             );
+            if (products.isNotEmpty &&
+                (products.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+              throw StateError('Pembatalan usulan sparepart untuk produk dengan pelacakan kemasan belum didukung.');
+            }
             if (products.isNotEmpty && (products.first['track_stock'] as int? ?? 0) == 1) {
               final allocations = await txn.query(
                 'service_part_allocations',
