@@ -23,6 +23,7 @@ import 'package:bengkelku_pos/features/purchases/data/purchase_repository.dart';
 import 'package:bengkelku_pos/features/reports/data/cashbook_repository.dart';
 import 'package:bengkelku_pos/features/reports/data/report_repository.dart';
 import 'package:bengkelku_pos/features/receivables/data/receivable_repository.dart';
+import 'package:bengkelku_pos/features/products/data/product_repository.dart';
 import 'package:bengkelku_pos/features/products/data/stock_opname_repository.dart';
 
 void main() {
@@ -1669,6 +1670,61 @@ void main() {
       whereArgs: [saleId],
     );
     expect(cash.fold<int>(0, (sum, row) => sum + (row['amount'] as int)), 100000);
+  });
+
+  test('product sale and manual stock adjustment never consume variant cost batches', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Uji',
+      'selling_price': 30000,
+      'purchase_price': 10000,
+      'stock': 2,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran Varian Uji',
+      'purchase_price': 5000,
+      'selling_price': 15000,
+      'stock': 3,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId, 'variant_id': variantId,
+      'quantity_received': 3, 'quantity_remaining': 3,
+      'unit_cost': 5000, 'received_at': DateTime(2020).toIso8601String(),
+    });
+    final baseBatchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId, 'variant_id': null,
+      'quantity_received': 2, 'quantity_remaining': 2,
+      'unit_cost': 10000, 'received_at': DateTime(2021).toIso8601String(),
+    });
+
+    final saleId = await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 1, 'unit_price': 30000}],
+      paid: 30000,
+    );
+    final saleItem = (await db.query('sale_items',
+      where: 'sale_id = ?', whereArgs: [saleId])).single;
+    expect(saleItem['purchase_price'], 10000);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [baseBatchId])).single['quantity_remaining'], 1);
+    expect((await db.query('inventory_cost_batches',
+      where: 'variant_id = ?', whereArgs: [variantId])).single['quantity_remaining'], 3);
+
+    await ProductRepository().adjustStock(
+      productId: productId, quantity: 1, isStockIn: false,
+      notes: 'Tes isolasi batch produk induk',
+    );
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [baseBatchId])).single['quantity_remaining'], 0);
+    expect((await db.query('inventory_cost_batches',
+      where: 'variant_id = ?', whereArgs: [variantId])).single['quantity_remaining'], 3);
+    final variant = (await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single;
+    expect(variant['stock'], 3);
   });
 
   test('failed sale does not create invoice or deduct stock', () async {

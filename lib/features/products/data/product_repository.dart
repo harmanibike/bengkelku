@@ -275,7 +275,7 @@ class ProductRepository {
         var remaining = quantity;
         final batches = await txn.query(
           'inventory_cost_batches',
-          where: 'product_id = ? AND quantity_remaining > 0',
+          where: 'product_id = ? AND variant_id IS NULL AND quantity_remaining > 0',
           whereArgs: [productId],
           orderBy: 'received_at ASC, id ASC',
         );
