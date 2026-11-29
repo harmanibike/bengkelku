@@ -243,7 +243,7 @@ class ProductRepository {
     await db.transaction((txn) async {
       final rows = await txn.query(
         'products',
-        columns: ['stock', 'track_stock', 'name', 'purchase_price'],
+        columns: ['stock', 'track_stock', 'name', 'purchase_price', 'package_tracking_enabled'],
         where: 'id = ? AND is_active = 1',
         whereArgs: [productId],
         limit: 1,
@@ -253,6 +253,9 @@ class ProductRepository {
       }
       if ((rows.first['track_stock'] as int? ?? 1) != 1) {
         throw StateError('Pelacakan stok produk ini sedang dinonaktifkan.');
+      }
+      if ((rows.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+        throw StateError('Penyesuaian stok manual untuk produk dengan pelacakan kemasan belum tersedia. Gunakan alur penyesuaian kemasan setelah modul ini diaktifkan.');
       }
       final before = rows.first['stock'] as int? ?? 0;
       final after = isStockIn ? before + quantity : before - quantity;
