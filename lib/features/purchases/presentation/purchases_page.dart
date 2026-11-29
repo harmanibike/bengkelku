@@ -372,6 +372,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                               final old = items[existing];
                               final nextQty = (old['quantity'] as int) + q;
                               old['quantity'] = nextQty;
+                              old['base_unit_name'] = packageTracked ? baseUnitName : (product['unit']?.toString() ?? '');
                               old['unit_cost'] = price;
                               old['subtotal'] = nextQty * price;
                             } else {
