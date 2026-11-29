@@ -1520,6 +1520,73 @@ void main() {
   });
 
 
+  test('sale cancellation rolls back when an original cost batch is missing', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Uji Batch Hilang',
+      'selling_price': 30000,
+      'purchase_price': 15000,
+      'stock': 2,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'quantity_received': 2,
+      'quantity_remaining': 2,
+      'unit_cost': 15000,
+    });
+    final saleId = await SaleRepository().checkout(
+      items: [
+        {'product_id': productId, 'quantity': 1, 'unit_price': 30000},
+      ],
+      paid: 30000,
+      paymentMethod: 'cash',
+    );
+
+    // Simulasikan data batch asal yang hilang akibat kerusakan data lama.
+    await db.execute('PRAGMA foreign_keys = OFF');
+    await db.delete(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+    );
+
+    await expectLater(
+      SaleRepository().cancelSale(id: saleId, reason: 'Uji batch asal hilang'),
+      throwsA(isA<StateError>()),
+    );
+
+    final sale = (await db.query(
+      'sales',
+      where: 'id = ?',
+      whereArgs: [saleId],
+    )).single;
+    final product = (await db.query(
+      'products',
+      where: 'id = ?',
+      whereArgs: [productId],
+    )).single;
+    expect(sale['payment_status'], isNot('cancelled'));
+    expect(product['stock'], 1);
+    expect(
+      await db.query(
+        'cash_transactions',
+        where: "reference_type = 'sale_cancel' AND reference_id = ?",
+        whereArgs: [saleId],
+      ),
+      isEmpty,
+    );
+    expect(
+      await db.query(
+        'stock_movements',
+        where: "reference_type = 'sale_cancel' AND reference_id = ?",
+        whereArgs: [saleId],
+      ),
+      isEmpty,
+    );
+  });
+
   test('sale mixed cash and wallet payment cancels with exact refund sources', () async {
     final db = await AppDatabase.instance.database;
     final (customerId, _) = await createRegisteredCustomerAndBicycle(db);

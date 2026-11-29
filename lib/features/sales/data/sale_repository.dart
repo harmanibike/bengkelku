@@ -604,10 +604,27 @@ class SaleRepository {
         final batchId = allocation['batch_id'] as int;
         final used = allocation['quantity'] as int? ?? 0;
         if (used > 0) {
-          await txn.rawUpdate(
+          final batches = await txn.query(
+            'inventory_cost_batches',
+            columns: ['id'],
+            where: 'id = ?',
+            whereArgs: [batchId],
+            limit: 1,
+          );
+          if (batches.isEmpty) {
+            throw StateError(
+              'Batch biaya asal tidak ditemukan. Pembatalan penjualan dihentikan agar stok tidak salah.',
+            );
+          }
+          final updated = await txn.rawUpdate(
             'UPDATE inventory_cost_batches SET quantity_remaining = quantity_remaining + ? WHERE id = ?',
             [used, batchId],
           );
+          if (updated != 1) {
+            throw StateError(
+              'Batch biaya asal gagal dipulihkan. Pembatalan penjualan dihentikan.',
+            );
+          }
         }
       }
 
