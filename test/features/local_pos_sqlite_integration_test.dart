@@ -3359,4 +3359,108 @@ void main() {
       where: 'source_purchase_id = ?', whereArgs: [purchaseId]), hasLength(1));
   });
 
+
+  test('tracked package purchase return is rejected without changing physical or ledger stock', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Retur Kemasan'});
+    final productId = await db.insert('products', {
+      'name': 'Ban Dalam Uji Retur',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 0,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'PO-PACKAGE-RETURN-GUARD',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'product_name': 'Ban Dalam Uji Retur',
+        'quantity': 10,
+        'unit_cost': 100,
+        'discount': 0,
+      }],
+    );
+    final purchaseItem = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {purchaseItem['id'] as int: 10},
+      packageBreakdowns: {
+        purchaseItem['id'] as int: {'sealedPackages': 1, 'looseQuantity': 0},
+      },
+    );
+
+    await expectLater(
+      PurchaseReturnRepository().createReturn(
+        purchaseId: purchaseId,
+        returnNumber: 'RET-PACKAGE-GUARD-001',
+        quantities: {purchaseItem['id'] as int: 1},
+      ),
+      throwsA(isA<StateError>()),
+    );
+    final product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(product['stock'], 10);
+    expect(summary['physical_quantity'], 10);
+    expect(summary['sealed_package_count'], 1);
+    expect(await db.query('purchase_returns',
+      where: 'purchase_id = ?', whereArgs: [purchaseId]), isEmpty);
+  });
+
+  test('tracked package products cannot be consumed as service parts before service allocations exist', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Pedal Uji Servis',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 10,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+
+    await expectLater(
+      ServiceRepository().createServiceOrder(
+        guestCustomerName: 'Pelanggan Uji Servis',
+        guestBicycleBrand: 'Lokal',
+        complaint: 'Pemeriksaan pedal',
+        items: [{
+          'product_id': productId,
+          'quantity': 1,
+          'unit_price': 200,
+        }],
+      ),
+      throwsA(isA<StateError>()),
+    );
+    final product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    expect(product['stock'], 10);
+    expect(await db.query('service_orders'), isEmpty);
+    expect(await db.query('service_order_items'), isEmpty);
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(summary['physical_quantity'], 10);
+    expect(summary['sealed_package_count'], 1);
+  });
+
 }
