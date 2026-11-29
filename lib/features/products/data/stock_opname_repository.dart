@@ -51,7 +51,6 @@ class StockOpnameRepository {
           FROM product_package_containers GROUP BY product_id
         ) pc ON pc.product_id=p.id
         WHERE p.is_active=1 AND p.track_stock=1
-          AND (p.package_tracking_enabled=0 OR COALESCE(pc.physical_quantity,0)=p.stock)
         UNION ALL
         SELECT ?,p.id,v.id,p.name || ' - ' || v.name,
           COALESCE(v.sku,p.sku),p.unit,v.stock,0,0,NULL,NULL,0,0
@@ -60,6 +59,20 @@ class StockOpnameRepository {
         WHERE p.is_active=1 AND v.is_active=1 AND v.track_stock=1
         ORDER BY 4 COLLATE NOCASE
       ''', [id,id]);
+      final inconsistent = await txn.rawQuery('''
+        SELECT p.name,p.stock,COALESCE(pc.physical_quantity,0) AS physical_quantity
+        FROM products p
+        LEFT JOIN (
+          SELECT product_id,SUM(quantity_remaining) AS physical_quantity
+          FROM product_package_containers GROUP BY product_id
+        ) pc ON pc.product_id=p.id
+        WHERE p.is_active=1 AND p.track_stock=1 AND p.package_tracking_enabled=1
+          AND COALESCE(pc.physical_quantity,0) != p.stock
+      ''');
+      if (inconsistent.isNotEmpty) {
+        final item = inconsistent.first;
+        throw StateError('Stok kemasan ${item['name']} tidak sinkron: fisik ${item['physical_quantity']}, sistem ${item['stock']}. Rekonsiliasi dahulu sebelum membuat sesi opname.');
+      }
       final count = Sqflite.firstIntValue(await txn.rawQuery(
         'SELECT COUNT(*) FROM stock_opname_items WHERE session_id=?', [id])) ?? 0;
       if (count == 0) throw StateError('Tidak ada produk aktif yang melacak stok.');
