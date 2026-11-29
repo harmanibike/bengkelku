@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 51;
+  static const int currentVersion = 52;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -463,6 +463,22 @@ class AppDatabase {
       )
     ''');
     batch.execute('CREATE INDEX idx_purchase_return_batch_alloc_return ON purchase_return_batch_allocations(return_id, return_item_id)');
+    batch.execute('''
+      CREATE TABLE purchase_return_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        return_id INTEGER NOT NULL,
+        return_item_id INTEGER NOT NULL,
+        container_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+        previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (return_id) REFERENCES purchase_returns(id) ON DELETE RESTRICT,
+        FOREIGN KEY (return_item_id) REFERENCES purchase_return_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_purchase_return_package_alloc_return ON purchase_return_package_allocations(return_id, return_item_id)');
 
     batch.execute('''
       CREATE TABLE supplier_return_credit_applications (
@@ -1196,6 +1212,27 @@ class AppDatabase {
         }
         await db.execute('CREATE INDEX IF NOT EXISTS idx_package_containers_purchase ON product_package_containers(source_purchase_id, source_purchase_item_id)');
       }
+    }
+
+    // Snapshot wadah fisik yang diretur agar pembatalan dapat memulihkan
+    // status dan jumlah isi wadah secara tepat.
+    if (oldVersion < 52) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS purchase_return_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          return_id INTEGER NOT NULL,
+          return_item_id INTEGER NOT NULL,
+          container_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+          previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (return_id) REFERENCES purchase_returns(id) ON DELETE RESTRICT,
+          FOREIGN KEY (return_item_id) REFERENCES purchase_return_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_purchase_return_package_alloc_return ON purchase_return_package_allocations(return_id, return_item_id)');
     }
 
     // Checklist pemeriksaan per nota servis; migrasi aditif, nota lama tetap utuh.
