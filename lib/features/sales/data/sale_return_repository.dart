@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/auth/auth_session.dart';
+import '../../products/data/product_package_allocation_repository.dart';
 
 class SaleReturnRepository {
   Future<Database> get _db => AppDatabase.instance.database;
@@ -259,6 +260,15 @@ class SaleReturnRepository {
         // Gunakan jejak saat transaksi dibuat, bukan pengaturan stok produk saat ini.
         // Ini tetap mengembalikan stok jika pelacakan stok produk diubah setelah penjualan.
         if (originalStockMovements.isEmpty) continue;
+
+        await ProductPackageAllocationRepository.restoreReturnAllocations(
+          txn,
+          saleItemId: saleItemId,
+          returnItemId: returnItemId,
+          saleReturnId: returnId,
+          quantity: quantity,
+          createdAt: now.toIso8601String(),
+        );
 
         final originalAllocations = await txn.query(
           'sale_batch_allocations',
