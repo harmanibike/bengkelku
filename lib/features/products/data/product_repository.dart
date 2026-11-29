@@ -556,6 +556,32 @@ class ProductRepository {
     ''', args);
   }
 
+  /// Riwayat wadah kemasan terpisah agar kuantitasnya tidak menggandakan
+  /// pergerakan stok satuan dasar pada audit stok umum.
+  Future<List<Map<String, Object?>>> getPackageEvents({String keyword = ''}) async {
+    AuthSession.instance.requireCashierOrAdmin('Riwayat kemasan hanya dapat diakses Admin dan Kasir.');
+    final db = await _db;
+    final term = keyword.trim();
+    final where = <String>[];
+    final args = <Object?>[];
+    if (term.isNotEmpty) {
+      where.add('(p.name LIKE ? OR p.sku LIKE ? OR pe.event_type LIKE ? OR pe.notes LIKE ? OR pe.reference_type LIKE ?)');
+      final pattern = '%$term%';
+      args.addAll([pattern, pattern, pattern, pattern, pattern]);
+    }
+    return db.rawQuery('''
+      SELECT pe.*, p.name AS product_name, p.sku AS product_sku,
+        p.unit AS product_unit, c.package_size,
+        c.status AS current_container_status
+      FROM product_package_events pe
+      JOIN products p ON p.id = pe.product_id
+      LEFT JOIN product_package_containers c ON c.id = pe.container_id
+      ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
+      ORDER BY pe.created_at DESC, pe.id DESC
+      LIMIT 300
+    ''', args);
+  }
+
   Future<List<Map<String, Object?>>> getStockHistory(int productId) async {
     AuthSession.instance.requireAdmin('Pengelolaan stok dan produk hanya dapat diakses Admin.');
     final db = await _db;
