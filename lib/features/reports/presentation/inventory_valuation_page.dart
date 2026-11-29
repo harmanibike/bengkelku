@@ -190,7 +190,7 @@ class _InventoryValuationPageState extends State<InventoryValuationPage> {
                             Text(
                               'Kemasan: ${_int(item['sealed_package_count'])} utuh • '
                               '${_int(item['opened_package_quantity'])} $unit terbuka '
-                              '(isi/${_int(item['package_size'])} ${item['package_unit_name']})',
+                              '(${item['package_unit_name']} = ${_int(item['package_size'])} $unit)',
                               style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
                             ),
                           ],
