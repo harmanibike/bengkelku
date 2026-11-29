@@ -66,8 +66,8 @@ void main() {
     )).single;
     final version = (await db.rawQuery('PRAGMA user_version')).single;
 
-    expect(AppDatabase.currentVersion, 51);
-    expect(version['user_version'], 51);
+    expect(AppDatabase.currentVersion, 53);
+    expect(version['user_version'], 53);
     expect(product['package_tracking_enabled'], 0);
     expect(product['package_unit_name'], isNull);
     expect(await db.query('product_package_containers'), isEmpty);
