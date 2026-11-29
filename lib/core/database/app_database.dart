@@ -256,6 +256,7 @@ class AppDatabase {
       )
     ''');
     batch.execute('CREATE INDEX idx_product_package_containers_stock ON product_package_containers(product_id, status, id)');
+    batch.execute('CREATE INDEX idx_package_containers_purchase ON product_package_containers(source_purchase_id, source_purchase_item_id)');
     batch.execute('''
       CREATE TABLE product_package_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
