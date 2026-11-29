@@ -54,7 +54,7 @@ class _ServiceIntakePageState extends State<ServiceIntakePage> {
   static const List<String> _bicycleBrands = [
     'Polygon', 'United', 'Pacific', 'Wimcycle', 'Element', 'Thrill',
     'Trek', 'Giant', 'Specialized', 'Cannondale', 'Scott', 'Bianchi',
-    'Merida', 'Phoenix', 'Genio', 'Lainnya',
+    'Merida', 'Phoenix', 'Genio', 'Lokal / Tanpa Merek', 'Lainnya',
   ];
   static const List<String> _bicycleTypes = [
     'Standar', 'MTB', 'BMX', 'Road Bike', 'Lipat', 'Anak', 'E-Bike', 'Lainnya',
