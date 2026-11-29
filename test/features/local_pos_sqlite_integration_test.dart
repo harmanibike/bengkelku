@@ -3540,20 +3540,19 @@ void main() {
       guestCustomerName: 'Pelanggan Uji Servis',
       guestBicycleBrand: 'Lokal',
       complaint: 'Pemeriksaan pedal',
-      items: [{
-        'product_id': productId,
-        'quantity': 1,
-        'unit_price': 200,
-      }],
+      items: [
+        {'product_id': productId, 'quantity': 1, 'unit_price': 200},
+        {'product_id': productId, 'quantity': 1, 'unit_price': 200},
+      ],
     );
 
     var product = (await db.query('products',
       where: 'id = ?', whereArgs: [productId], limit: 1)).single;
     var summary = await ProductPackageStockRepository().getSummary(productId);
-    expect(product['stock'], 9);
-    expect(summary['physical_quantity'], 9);
-    expect(summary['opened_package_quantity'], 9);
-    expect(await db.query('service_part_package_allocations'), hasLength(1));
+    expect(product['stock'], 8);
+    expect(summary['physical_quantity'], 8);
+    expect(summary['opened_package_quantity'], 8);
+    expect(await db.query('service_part_package_allocations'), hasLength(2));
 
     await ServiceRepository().updateServiceStatus(
       id: serviceId,
