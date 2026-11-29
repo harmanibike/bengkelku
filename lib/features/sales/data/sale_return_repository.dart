@@ -263,6 +263,7 @@ class SaleReturnRepository {
 
         await ProductPackageAllocationRepository.restoreReturnAllocations(
           txn,
+          productId: productId,
           saleItemId: saleItemId,
           returnItemId: returnItemId,
           saleReturnId: returnId,
