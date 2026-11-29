@@ -673,7 +673,7 @@ class PurchaseRepository {
 
       final batches = await txn.query('inventory_cost_batches',
         columns: ['id'], where: 'purchase_id = ?', whereArgs: [purchaseId]);
-      for (final batch of batches) {
+      for (final batch in batches) {
         final allocations = await txn.query('sale_batch_allocations',
           columns: ['id'], where: 'batch_id = ?', whereArgs: [batch['id']], limit: 1);
         if (allocations.isNotEmpty) {
