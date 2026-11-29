@@ -164,7 +164,7 @@ class StockOpnameRepository {
                 ELSE ?
               END AS average_cost
             FROM inventory_cost_batches
-            WHERE ${isVariant ? 'variant_id' : 'product_id'}=? AND quantity_remaining>0
+            WHERE ${isVariant ? 'variant_id=?' : 'product_id=? AND variant_id IS NULL'} AND quantity_remaining>0
           ''', [stockRows.first['purchase_price'] as int? ?? 0, isVariant ? variantId : pid]);
           final averageCost = costRows.first['average_cost'] as int? ?? 0;
           await txn.insert('inventory_cost_batches', {
@@ -181,7 +181,9 @@ class StockOpnameRepository {
           var remaining = -delta;
           final batches = await txn.query(
             'inventory_cost_batches',
-            where: '${isVariant ? 'variant_id' : 'product_id'}=? AND quantity_remaining>0',
+            where: isVariant
+                ? 'variant_id=? AND quantity_remaining>0'
+                : 'product_id=? AND variant_id IS NULL AND quantity_remaining>0',
             whereArgs: [isVariant ? variantId : pid],
             orderBy: 'received_at ASC,id ASC',
           );
