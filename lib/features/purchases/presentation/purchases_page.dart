@@ -76,6 +76,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final productSearch = TextEditingController();
     final qty = TextEditingController(text: '1');
     final cost = TextEditingController(text: '0');
+    String purchaseQuantityMode = 'base';
     final items = <Map<String, Object?>>[];
     String purchaseType = 'direct';
     String paymentMethod = 'Tunai';
@@ -89,6 +90,12 @@ class _PurchasesPageState extends State<PurchasesPage> {
           final totalFees = [shipping, packing, insurance, marketplaceFee, transferFee, otherFee]
               .fold<int>(0, (sum, controller) => sum + parseCurrencyInput(controller.text));
           final grandTotal = totalItems - parseCurrencyInput(discount.text) + totalFees;
+          final selectedForQuantity = products.where((p) => p['id'] == productId).toList();
+          final selectedProduct = selectedForQuantity.isEmpty ? null : selectedForQuantity.first;
+          final packageTracked = (selectedProduct?['package_tracking_enabled'] as num?)?.toInt() == 1;
+          final packageSize = (selectedProduct?['package_size'] as num?)?.toInt() ?? 0;
+          final packageName = selectedProduct?['package_unit_name']?.toString() ?? 'kemasan';
+          final baseUnitName = selectedProduct?['base_unit_name']?.toString() ?? selectedProduct?['unit']?.toString() ?? 'pcs';
           return AlertDialog(
             title: const Text('Pembelian Baru'),
             content: SizedBox(
@@ -169,6 +176,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
                           if (!context.mounted) return;
                           setDialogState(() {
                             productId = selectedId;
+                            purchaseQuantityMode = 'base';
+                            qty.text = '1';
                             variants = nextVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
                             variantId = variants.isEmpty ? null : variants.first['id'] as int;
                             final selectedVariant = variants.isEmpty ? null : variants.first;
@@ -308,13 +317,31 @@ class _PurchasesPageState extends State<PurchasesPage> {
                       ),
                     ],
                     const SizedBox(height: 8),
+                    if (packageTracked && packageSize > 0) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: purchaseQuantityMode,
+                        decoration: const InputDecoration(labelText: 'Satuan jumlah pembelian', border: OutlineInputBorder()),
+                        items: [
+                          DropdownMenuItem(value: 'base', child: Text('Ecer / $baseUnitName')),
+                          DropdownMenuItem(value: 'package', child: Text('$packageName (isi $packageSize $baseUnitName)')),
+                        ],
+                        onChanged: (value) => setDialogState(() => purchaseQuantityMode = value ?? 'base'),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        purchaseQuantityMode == 'package'
+                          ? 'Jumlah yang dimasukkan adalah jumlah $packageName. Stok akan dikonversi menjadi $baseUnitName.'
+                          : 'Jumlah yang dimasukkan adalah jumlah satuan ecer ($baseUnitName).',
+                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    ],
                     Row(
                       children: [
                         Expanded(child: TextField(controller: qty, keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'Jumlah', border: const OutlineInputBorder()))),
+                          decoration: InputDecoration(labelText: packageTracked && purchaseQuantityMode == 'package' ? 'Jumlah $packageName' : 'Jumlah ${packageTracked ? baseUnitName : ''}'.trim(), border: const OutlineInputBorder()))),
                         const SizedBox(width: 8),
                         Expanded(child: TextField(controller: cost, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()],
-                          decoration: const InputDecoration(labelText: 'Harga beli', border: const OutlineInputBorder()))),
+                          decoration: InputDecoration(labelText: packageTracked ? 'Harga beli per $baseUnitName' : 'Harga beli', border: const OutlineInputBorder()))),
                         IconButton(
                           tooltip: 'Tambahkan barang',
                           onPressed: () {
@@ -326,9 +353,13 @@ class _PurchasesPageState extends State<PurchasesPage> {
                             final product = selectedProducts.first;
                             final matches = variants.where((v) => v['id'] == variantId).toList();
                             final selectedVariant = matches.isEmpty ? null : matches.first;
-                            final q = int.tryParse(qty.text) ?? 0;
+                            final enteredQuantity = int.tryParse(qty.text) ?? 0;
+                            final trackedSize = (product['package_tracking_enabled'] as num?)?.toInt() == 1
+                                ? (product['package_size'] as num?)?.toInt() ?? 0 : 0;
+                            final q = purchaseQuantityMode == 'package' && trackedSize > 0
+                                ? enteredQuantity * trackedSize : enteredQuantity;
                             final price = cost.text.trim().isEmpty ? -1 : parseCurrencyInput(cost.text);
-                            if (q <= 0 || price < 0 || (variants.isNotEmpty && selectedVariant == null)) {
+                            if (enteredQuantity <= 0 || q <= 0 || price < 0 || (purchaseQuantityMode == 'package' && trackedSize <= 0) || (variants.isNotEmpty && selectedVariant == null)) {
                               setDialogState(() => errorText = 'Pilih varian, jumlah, dan harga beli yang valid.');
                               return;
                             }
@@ -349,6 +380,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                                 'variant_id': variantId,
                                 'product_name': displayName,
                                 'quantity': q,
+                                'base_unit_name': packageTracked ? baseUnitName : (product['unit']?.toString() ?? ''),
                                 'unit_cost': price,
                                 'discount': 0,
                                 'subtotal': q * price,
@@ -369,7 +401,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           title: Text(item['product_name'] as String, style: const TextStyle(fontSize: 13)),
-                          subtitle: Text('${item['quantity']} × ${_money(item['unit_cost'])}'),
+                          subtitle: Text('${item['quantity']} ${item['base_unit_name'] ?? ''} × ${_money(item['unit_cost'])} per satuan'),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
