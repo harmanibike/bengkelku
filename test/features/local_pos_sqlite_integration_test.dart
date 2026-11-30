@@ -1052,6 +1052,42 @@ void main() {
     );
   });
 
+  test('tracked package inventory valuation uses base units and does not double count containers', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Rantai Gross Valuasi',
+      'selling_price': 200,
+      'purchase_price': 90,
+      'stock': 154,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'quantity_received': 154,
+      'quantity_remaining': 154,
+      'unit_cost': 100,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 10,
+      confirmPhysicalCount: true,
+    );
+
+    final items = await ReportRepository().getCurrentStockValuationItems();
+    final item = items.singleWhere((row) => row['product_id'] == productId);
+    expect(item['stock'], 154);
+    expect(item['unit'], 'biji');
+    expect(item['cost_value'], 15400);
+    expect(item['sealed_package_count'], 1);
+    expect(item['opened_package_quantity'], 10);
+    expect(item['package_size'], 144);
+  });
+
   test('database backup restores package ledger and exact stock reconciliation', () async {
     final db = await AppDatabase.instance.database;
     final productId = await db.insert('products', {
