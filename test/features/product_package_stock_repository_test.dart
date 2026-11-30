@@ -544,4 +544,52 @@ void main() {
     expect(await db.query('sale_items'), isEmpty);
   });
 
+
+  test('deleting an unpaid dummy sale restores tracked package containers', () async {
+    final productId = await createProduct(stock: 20);
+    final packages = ProductPackageStockRepository();
+    await packages.activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 2,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-DUMMY-SALE',
+      'quantity_received': 20,
+      'quantity_remaining': 20,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+
+    final saleId = await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 3, 'unit_price': 5000}],
+      paid: 0,
+    );
+
+    var summary = await packages.getSummary(productId);
+    expect(summary['physical_quantity'], 17);
+    expect(summary['sealed_package_count'], 1);
+    expect(summary['opened_package_quantity'], 7);
+
+    await SaleRepository().deleteDummySale(saleId);
+
+    final product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    summary = await packages.getSummary(productId);
+    expect(product['stock'], 20);
+    expect(summary['physical_quantity'], 20);
+    expect(summary['sealed_package_count'], 2);
+    expect(summary['opened_package_quantity'], 0);
+    expect(summary['is_reconciled'], isTrue);
+    expect(await db.query('sales', where: 'id = ?', whereArgs: [saleId]), isEmpty);
+    expect(await db.query('product_package_allocations',
+      where: 'sale_id = ?', whereArgs: [saleId]), isEmpty);
+  });
+
 }
