@@ -94,7 +94,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
           final selectedForQuantity = products.where((p) => p['id'] == productId).toList();
           final selectedProduct = selectedForQuantity.isEmpty ? null : selectedForQuantity.first;
           // Package ledger is tracked at the parent-product level, not per variant.
-          final packageTracked = (selectedProduct?['package_tracking_enabled'] as num?)?.toInt() == 1 && variantId == null;
+          final packageTracked = (selectedProduct?['package_tracking_enabled'] as num?)?.toInt() == 1 && (variantId == null || variantId == -1);
           final packageSize = (selectedProduct?['package_size'] as num?)?.toInt() ?? 0;
           final packageName = selectedProduct?['package_unit_name']?.toString() ?? 'kemasan';
           final baseUnitName = selectedProduct?['base_unit_name']?.toString() ?? selectedProduct?['unit']?.toString() ?? 'pcs';
@@ -307,18 +307,28 @@ class _PurchasesPageState extends State<PurchasesPage> {
                         initialValue: variantId,
                         isExpanded: true,
                         decoration: const InputDecoration(labelText: 'Varian produk', border: const OutlineInputBorder()),
-                        items: variants.map((v) => DropdownMenuItem<int>(
-                          value: v['id'] as int,
-                          child: Text(v['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis),
-                        )).toList(),
+                        items: [
+                          const DropdownMenuItem<int>(
+                            value: -1,
+                            child: Text('Produk utama', overflow: TextOverflow.ellipsis),
+                          ),
+                          ...variants.map((v) => DropdownMenuItem<int>(
+                            value: v['id'] as int,
+                            child: Text(v['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis),
+                          )),
+                        ],
                         onChanged: (v) {
                           setDialogState(() {
                             variantId = v;
-                            // Switching to a variant switches quantity entry back to base units.
+                            // Parent stock may use package tracking; variants always use base units.
                             purchaseQuantityMode = 'base';
                             qty.text = '1';
-                            final selected = variants.firstWhere((item) => item['id'] == v);
-                            cost.text = formatCurrencyInput(selected['purchase_price'] ?? 0);
+                            final selected = v == -1
+                                ? null
+                                : variants.firstWhere((item) => item['id'] == v);
+                            cost.text = formatCurrencyInput(
+                              selected?['purchase_price'] ?? selectedProduct?['purchase_price'] ?? 0,
+                            );
                           });
                         },
                       ),
@@ -369,10 +379,11 @@ class _PurchasesPageState extends State<PurchasesPage> {
                               packageSize: trackedSize,
                             );
                             final price = cost.text.trim().isEmpty ? -1 : parseCurrencyInput(cost.text);
-                            if (enteredQuantity <= 0 || q <= 0 || price < 0 || (purchaseQuantityMode == 'package' && trackedSize <= 0) || (variants.isNotEmpty && selectedVariant == null)) {
+                            if (enteredQuantity <= 0 || q <= 0 || price < 0 || (purchaseQuantityMode == 'package' && trackedSize <= 0) || (variants.isNotEmpty && selectedVariant == null && variantId != -1)) {
                               setDialogState(() => errorText = 'Pilih varian, jumlah, dan harga beli yang valid.');
                               return;
                             }
+                            final selectedVariantId = variantId == -1 ? null : variantId;
                             final displayName = selectedVariant == null
                                 ? product['name'] as String
                                 : '${product['name']} - ${selectedVariant['name']}';
@@ -380,7 +391,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                             // Merging them would overwrite the earlier line's HPP.
                             final existing = items.indexWhere((i) =>
                                 i['product_id'] == productId &&
-                                i['variant_id'] == variantId &&
+                                i['variant_id'] == selectedVariantId &&
                                 i['unit_cost'] == price);
                             if (existing >= 0) {
                               final old = items[existing];
@@ -392,7 +403,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                             } else {
                               items.add({
                                 'product_id': productId,
-                                'variant_id': variantId,
+                                'variant_id': selectedVariantId,
                                 'product_name': displayName,
                                 'quantity': q,
                                 'base_unit_name': packageTracked ? baseUnitName : (product['unit']?.toString() ?? ''),
