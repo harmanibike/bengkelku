@@ -370,8 +370,12 @@ class _PurchasesPageState extends State<PurchasesPage> {
                             final displayName = selectedVariant == null
                                 ? product['name'] as String
                                 : '${product['name']} - ${selectedVariant['name']}';
+                            // Keep separate purchase lines when their unit costs differ.
+                            // Merging them would overwrite the earlier line's HPP.
                             final existing = items.indexWhere((i) =>
-                                i['product_id'] == productId && i['variant_id'] == variantId);
+                                i['product_id'] == productId &&
+                                i['variant_id'] == variantId &&
+                                i['unit_cost'] == price);
                             if (existing >= 0) {
                               final old = items[existing];
                               final nextQty = (old['quantity'] as int) + q;
