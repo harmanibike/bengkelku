@@ -1074,19 +1074,20 @@ void main() {
 
     final backupService = DatabaseBackupService();
     final backup = await backupService.createBackup();
-    final container = (await db.query(
+    final currentDb = await AppDatabase.instance.database;
+    final container = (await currentDb.query(
       'product_package_containers',
       where: 'product_id = ?',
       whereArgs: [productId],
       limit: 1,
     )).single;
-    await db.update(
+    await currentDb.update(
       'product_package_containers',
       {'quantity_remaining': 4, 'status': 'open'},
       where: 'id = ?',
       whereArgs: [container['id']],
     );
-    await db.update(
+    await currentDb.update(
       'products',
       {'stock': 4},
       where: 'id = ?',
