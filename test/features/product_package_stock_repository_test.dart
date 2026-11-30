@@ -558,6 +558,7 @@ void main() {
       confirmPhysicalCount: true,
     );
     final db = await AppDatabase.instance.database;
+    final customerId = await db.insert('customers', {'name': 'Pelanggan Uji'});
     await db.insert('inventory_cost_batches', {
       'product_id': productId,
       'batch_code': 'TEST-DUMMY-SALE',
@@ -570,6 +571,7 @@ void main() {
     final saleId = await SaleRepository().checkout(
       items: [{'product_id': productId, 'quantity': 3, 'unit_price': 5000}],
       paid: 0,
+      customerId: customerId,
     );
 
     var summary = await packages.getSummary(productId);
