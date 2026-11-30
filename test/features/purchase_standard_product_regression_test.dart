@@ -58,7 +58,8 @@ void main() {
     final purchases = PurchaseRepository();
     final purchaseId = await purchases.createPurchase(
       invoiceNumber: 'REG-STANDARD-001',
-      supplierId: 1,
+      purchaseType: 'online',
+      marketplace: 'Toko Uji',
       items: [
         {
           'product_id': productId,
