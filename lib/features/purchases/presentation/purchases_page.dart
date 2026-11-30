@@ -93,7 +93,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
           final grandTotal = totalItems - parseCurrencyInput(discount.text) + totalFees;
           final selectedForQuantity = products.where((p) => p['id'] == productId).toList();
           final selectedProduct = selectedForQuantity.isEmpty ? null : selectedForQuantity.first;
-          final packageTracked = (selectedProduct?['package_tracking_enabled'] as num?)?.toInt() == 1;
+          // Package ledger is tracked at the parent-product level, not per variant.
+          final packageTracked = (selectedProduct?['package_tracking_enabled'] as num?)?.toInt() == 1 && variantId == null;
           final packageSize = (selectedProduct?['package_size'] as num?)?.toInt() ?? 0;
           final packageName = selectedProduct?['package_unit_name']?.toString() ?? 'kemasan';
           final baseUnitName = selectedProduct?['base_unit_name']?.toString() ?? selectedProduct?['unit']?.toString() ?? 'pcs';
@@ -313,6 +314,9 @@ class _PurchasesPageState extends State<PurchasesPage> {
                         onChanged: (v) {
                           setDialogState(() {
                             variantId = v;
+                            // Switching to a variant switches quantity entry back to base units.
+                            purchaseQuantityMode = 'base';
+                            qty.text = '1';
                             final selected = variants.firstWhere((item) => item['id'] == v);
                             cost.text = formatCurrencyInput(selected['purchase_price'] ?? 0);
                           });
