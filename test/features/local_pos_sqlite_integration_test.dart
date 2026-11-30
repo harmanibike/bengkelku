@@ -1052,6 +1052,71 @@ void main() {
     );
   });
 
+  test('database backup restores package ledger and exact stock reconciliation', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Backup Kemasan',
+      'selling_price': 20000,
+      'purchase_price': 10000,
+      'stock': 10,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+
+    final backupService = DatabaseBackupService();
+    final backup = await backupService.createBackup();
+    final container = (await db.query(
+      'product_package_containers',
+      where: 'product_id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    )).single;
+    await db.update(
+      'product_package_containers',
+      {'quantity_remaining': 4, 'status': 'open'},
+      where: 'id = ?',
+      whereArgs: [container['id']],
+    );
+    await db.update(
+      'products',
+      {'stock': 4},
+      where: 'id = ?',
+      whereArgs: [productId],
+    );
+
+    final safetyCopyPath = await backupService.restoreBackup(backup.path);
+    expect(await File(safetyCopyPath).exists(), isTrue);
+
+    final restoredDb = await AppDatabase.instance.database;
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(summary['stock'], 10);
+    expect(summary['sealed_package_count'], 1);
+    expect(summary['opened_package_quantity'], 0);
+    expect(summary['physical_quantity'], 10);
+    expect(summary['is_reconciled'], isTrue);
+    expect(
+      await restoredDb.query(
+        'product_package_events',
+        where: 'product_id = ?',
+        whereArgs: [productId],
+      ),
+      hasLength(1),
+    );
+    expect(
+      (await restoredDb.rawQuery('PRAGMA integrity_check')).single.values.first,
+      'ok',
+    );
+  });
+
   test('database backup restores data and preserves a safety copy', () async {
     final db = await AppDatabase.instance.database;
     final productId = await db.insert('products', {
