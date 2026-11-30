@@ -85,16 +85,35 @@ void main() {
           'quantity': 5,
           'unit_cost': 12000,
         },
+        {
+          'product_id': productId,
+          'variant_id': null,
+          'product_name': 'Kampas Rem dengan Varian',
+          'quantity': 10,
+          'unit_cost': 10000,
+        },
       ],
     );
 
     final purchaseItems = await purchases.getPurchaseItems(purchaseId);
-    expect(purchaseItems, hasLength(1));
-    expect(purchaseItems.single['package_tracking_enabled'], 0);
+    expect(purchaseItems, hasLength(2));
+    final variantItem = purchaseItems.firstWhere((item) => item['variant_id'] != null);
+    final parentItem = purchaseItems.firstWhere((item) => item['variant_id'] == null);
+    expect(variantItem['package_tracking_enabled'], 0);
+    expect(parentItem['package_tracking_enabled'], 1);
 
     await purchases.receivePurchaseItems(
       purchaseId: purchaseId,
-      receivedQuantities: {purchaseItems.single['id'] as int: 5},
+      receivedQuantities: {
+        variantItem['id'] as int: 5,
+        parentItem['id'] as int: 10,
+      },
+      packageBreakdowns: {
+        parentItem['id'] as int: {
+          'sealedPackages': 0,
+          'looseQuantity': 10,
+        },
+      },
     );
 
     final variant = (await db.query(
@@ -111,11 +130,11 @@ void main() {
       whereArgs: [productId],
       limit: 1,
     )).single;
-    expect(parent['stock'], 0);
+    expect(parent['stock'], 10);
 
     final packageSummary =
         await ProductPackageStockRepository().getSummary(productId);
-    expect(packageSummary['physical_quantity'], 0);
+    expect(packageSummary['physical_quantity'], 10);
     expect(packageSummary['is_reconciled'], isTrue);
   });
 }
