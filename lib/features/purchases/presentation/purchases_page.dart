@@ -281,6 +281,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
                           setDialogState(() {
                             products = refreshed;
                             productId = newId;
+                            purchaseQuantityMode = 'base';
+                            qty.text = '1';
                             variants = newVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
                             variantId = variants.isEmpty ? null : variants.first['id'] as int;
                             productSearch.text = newProduct['name']?.toString() ?? name.text.trim();
