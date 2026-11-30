@@ -1,4 +1,4 @@
-name: Build Bike POS APK
+name: Build BengkelKu APK
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: bike-pos-apk-${{ github.ref }}
+  group: bengkelku-apk-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -261,7 +261,7 @@ jobs:
 
           source, count = re.subn(
               r'android:label="[^"]*"',
-              'android:label="Bike POS"',
+              'android:label="BengkelKu"',
               source,
               count=1
           )
@@ -270,10 +270,10 @@ jobs:
               raise SystemExit("android:label tidak ditemukan.")
 
           path.write_text(source)
-          print("Nama aplikasi: Bike POS")
+          print("Nama aplikasi: BengkelKu")
           PY
 
-      - name: Generate rounded Bike POS launcher icons from official image
+      - name: Generate rounded BengkelKu launcher icons from official image
         run: |
           python3 -m pip install --user Pillow
           python3 - <<'PY'
@@ -282,7 +282,7 @@ jobs:
 
           source = Path("assets/branding/bike_pos_icon.png")
           if not source.exists():
-              raise SystemExit("Aset ikon Bike POS tidak ditemukan di assets/branding/bike_pos_icon.png.")
+              raise SystemExit("Aset ikon BengkelKu tidak ditemukan di assets/branding/bike_pos_icon.png.")
 
           image = Image.open(source).convert("RGBA")
           if image.width != image.height:
@@ -310,7 +310,7 @@ jobs:
           else:
               content = content.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher"', 1)
           manifest.write_text(content)
-          print("Ikon launcher reguler dan rounded dibuat dari gambar Bike POS.")
+          print("Ikon launcher reguler dan rounded dibuat dari gambar BengkelKu.")
           PY
 
       - name: Keep Android navigation bar opaque
@@ -669,7 +669,7 @@ jobs:
             echo "Nomor versi tidak ditemukan di pubspec.yaml."
             exit 1
           fi
-          echo "Membangun Bike POS versi $VERSION"
+          echo "Membangun BengkelKu versi $VERSION"
           for attempt in 1 2 3; do
             echo "Build APK attempt $attempt/3"
             if flutter build apk --release --dart-define=APP_VERSION="$VERSION"; then
@@ -717,7 +717,7 @@ jobs:
           fi
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-      - name: Rename Bike POS APK with version
+      - name: Rename BengkelKu APK with version
         run: |
           set -eu
           VERSION="$(awk '/^version:/{sub(/^version:[[:space:]]*/, ""); sub(/\\+.*/, ""); print; exit}' pubspec.yaml)"
@@ -726,7 +726,7 @@ jobs:
             exit 1
           fi
           APK="build/app/outputs/flutter-apk/app-release.apk"
-          TARGET="build/app/outputs/flutter-apk/Bike-POS-v${VERSION}.apk"
+          TARGET="build/app/outputs/flutter-apk/BengkelKu-v${VERSION}.apk"
           if [ ! -s "$APK" ]; then
             echo "File APK sumber tidak ditemukan atau kosong: $APK"
             exit 1
@@ -737,8 +737,8 @@ jobs:
       - name: Upload signed APK
         uses: actions/upload-artifact@v5
         with:
-          name: Bike-POS
-          path: build/app/outputs/flutter-apk/Bike-POS-v*.apk
+          name: BengkelKu
+          path: build/app/outputs/flutter-apk/BengkelKu-v*.apk
           retention-days: 14
 
       - name: Remove temporary signing files
