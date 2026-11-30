@@ -23,8 +23,9 @@ class PurchaseRepository {
     AuthSession.instance.requireAdmin('Fitur pembelian hanya dapat diakses Admin.');
     final db = await _db;
     return db.rawQuery('''
-      SELECT pi.*, p.package_tracking_enabled, p.package_unit_name,
-        p.package_size, p.base_unit_name
+      SELECT pi.*,
+        CASE WHEN pi.variant_id IS NULL THEN p.package_tracking_enabled ELSE 0 END AS package_tracking_enabled,
+        p.package_unit_name, p.package_size, p.base_unit_name
       FROM purchase_items pi
       LEFT JOIN products p ON p.id = pi.product_id
       WHERE pi.purchase_id = ?
