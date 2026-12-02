@@ -159,8 +159,9 @@ class BalanceSheetRepository {
     final otherLiabilities = opening['other_liabilities']!;
     final totalLiabilities = supplierPayable + customerDeposit + heldTips + otherLiabilities;
     final capital = opening['capital']! + val(capitalRows.first, 'amount');
-    final retainedProfit = ((profit['profit_after_recorded_operating_expense'] as num?)?.toInt() ?? 0)
-        - accumulatedAssetDepreciation;
+    final retainedProfitBeforeDepreciation =
+        (profit['profit_after_recorded_operating_expense'] as num?)?.toInt() ?? 0;
+    final retainedProfit = retainedProfitBeforeDepreciation - accumulatedAssetDepreciation;
     final totalEquity = capital + retainedProfit;
     return {
       'as_of': now,
@@ -174,6 +175,7 @@ class BalanceSheetRepository {
       'supplier_payable': supplierPayable, 'customer_deposit': customerDeposit,
       'held_tips': heldTips, 'other_liabilities': otherLiabilities,
       'total_liabilities': totalLiabilities, 'capital': capital,
+      'retained_profit_before_depreciation': retainedProfitBeforeDepreciation,
       'retained_profit': retainedProfit, 'total_equity': totalEquity,
       'total_liabilities_equity': totalLiabilities + totalEquity,
       'difference': totalAssets - totalLiabilities - totalEquity,
