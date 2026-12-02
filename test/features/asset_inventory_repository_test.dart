@@ -214,6 +214,16 @@ void main() {
       ),
       throwsArgumentError,
     );
+    await expectLater(
+      repository.addMaintenance(
+        assetId: id,
+        maintenanceType: 'Perbaikan belum dibayar',
+        serviceDate: DateTime(2026, 12, 1),
+        cost: 150000,
+        cashPaidNow: 0,
+      ),
+      throwsArgumentError,
+    );
     expect(await repository.getMaintenance(id), isEmpty);
     expect(await db.query('cash_transactions'), isEmpty);
   });
