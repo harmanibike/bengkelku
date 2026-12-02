@@ -186,13 +186,16 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
             DropdownButtonFormField<String>(
               initialValue: status,
               decoration: const InputDecoration(labelText: 'Status penggunaan'),
-              items: const [
-                DropdownMenuItem(value: 'available', child: Text('Tersedia')),
-                DropdownMenuItem(value: 'in_use', child: Text('Digunakan')),
-                DropdownMenuItem(value: 'repair', child: Text('Dalam perbaikan')),
-                DropdownMenuItem(value: 'disposed', child: Text('Dihentikan / dilepas')),
+              items: [
+                if (status == 'disposed')
+                  const DropdownMenuItem(value: 'disposed', child: Text('Dilepas (status lama)')),
+                const DropdownMenuItem(value: 'available', child: Text('Tersedia')),
+                const DropdownMenuItem(value: 'in_use', child: Text('Digunakan')),
+                const DropdownMenuItem(value: 'repair', child: Text('Dalam perbaikan')),
               ],
-              onChanged: (v) => setDialogState(() => status = v ?? 'available'),
+              onChanged: status == 'disposed'
+                  ? null
+                  : (v) => setDialogState(() => status = v ?? 'available'),
             ),
             TextFormField(controller: notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Catatan')),
           ]),
