@@ -705,11 +705,11 @@ class SaleRepository {
         final quantity = movement['quantity'] as int? ?? 0;
         if (quantity <= 0) continue;
 
+        final variantId = (movement['variant_id'] as num?)?.toInt();
         if (batchAllocations.isEmpty) {
-          final variantId = (movement['variant_id'] as num?)?.toInt();
-        final matchingItems = legacySaleItems.where(
+          final matchingItems = legacySaleItems.where(
             (item) => item['product_id'] == productId &&
-              ((item['variant_id'] as num?)?.toInt() == variantId),
+                ((item['variant_id'] as num?)?.toInt() == variantId),
           );
           final unitCost = matchingItems.isEmpty
               ? 0
