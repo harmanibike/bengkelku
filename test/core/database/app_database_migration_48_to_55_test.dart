@@ -33,7 +33,7 @@ void main() {
     }
   });
 
-  test('upgrades a v48 database to v55 without changing existing transactions',
+  test('upgrades a v48 database to v56 without changing existing transactions',
       () async {
     final legacyPath = '${testDirectory.path}/bengkelku_pos.db';
     final legacyDb = await databaseFactory.openDatabase(
@@ -146,7 +146,7 @@ void main() {
 
     expect(
       Sqflite.firstIntValue(await upgradedDb.rawQuery('PRAGMA user_version')),
-      55,
+      56,
     );
     expect(
       (await upgradedDb.query('products', where: 'id = ?', whereArgs: [7]))
@@ -174,6 +174,12 @@ void main() {
           .single['quantity'],
       2,
     );
+    final saleItemColumns =
+        (await upgradedDb.rawQuery('PRAGMA table_info(sale_items)'))
+            .map((row) => row['name'])
+            .toSet();
+    expect(saleItemColumns, contains('variant_id'));
+
 
     final productColumns =
         (await upgradedDb.rawQuery('PRAGMA table_info(products)'))
