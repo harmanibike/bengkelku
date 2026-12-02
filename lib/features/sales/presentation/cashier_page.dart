@@ -167,23 +167,28 @@ class _CashierPageState extends State<CashierPage> {
   }
 
   void _addToCart(Map<String, Object?> product) {
-    final id = product['id'] as int;
+    final productId = product['id'] as int;
+    final variantId = (product['variant_id'] as num?)?.toInt();
+    // ID negatif dipakai hanya sebagai key internal keranjang agar ID varian
+    // tidak bertabrakan dengan ID produk induk.
+    final cartKey = variantId == null ? productId : -variantId;
     final tracked = (product['track_stock'] as int? ?? 1) == 1;
-    final stock = product['stock'] as int? ?? 0;
-    final current = _cart[id]?['quantity'] as int? ?? 0;
+    final stock = (product['stock'] as num?)?.toInt() ?? 0;
+    final current = _cart[cartKey]?['quantity'] as int? ?? 0;
     if (tracked && current >= stock) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Stok tidak mencukupi.')));
       return;
     }
     setState(() {
-      // Pertahankan katalog tetap lega; detail keranjang dibuka saat kasir
-      // mengetuk panel keranjang.
-      final price = product['selling_price'] as int? ?? 0;
-      _cart[id] = {
-        'product_id': id,
-        'name': product['name']?.toString() ?? '-',
+      final price = (product['selling_price'] as num?)?.toInt() ?? 0;
+      final name = product['name']?.toString() ?? '-';
+      _cart[cartKey] = {
+        'product_id': productId,
+        'variant_id': variantId,
+        'product_name': name,
+        'name': name,
         'unit': product['unit']?.toString() ?? 'pcs',
-        'unit_price': _cart[id]?['unit_price'] ?? price,
+        'unit_price': _cart[cartKey]?['unit_price'] ?? price,
         'quantity': current + 1,
         'stock': stock,
         'track_stock': tracked,
