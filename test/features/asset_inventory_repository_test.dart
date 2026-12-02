@@ -161,6 +161,38 @@ void main() {
     expect(await repository.getNetBookValue(), before);
   });
 
+  test('cannot mark an asset disposed before a disposal accounting flow exists', () async {
+    final repository = AssetInventoryRepository();
+    final id = await repository.createAsset(
+      name: 'Mesin Bor',
+      category: 'Peralatan Bengkel',
+      quantity: 1,
+      unit: 'unit',
+      acquisitionCost: 900000,
+      usefulLifeMonths: 0,
+    );
+
+    await expectLater(
+      repository.updateAsset(
+        id: id,
+        name: 'Mesin Bor',
+        category: 'Peralatan Bengkel',
+        quantity: 1,
+        unit: 'unit',
+        acquisitionCost: 900000,
+        residualValue: 0,
+        usefulLifeMonths: 0,
+        conditionStatus: 'good',
+        usageStatus: 'disposed',
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    final asset = (await repository.getAsset(id))!;
+    expect(asset['usage_status'], 'available');
+    expect(await repository.getNetBookValue(), 900000);
+  });
+
   test('maintenance keeps history and records cash expense only for paid amount', () async {
     final repository = AssetInventoryRepository();
     final db = await AppDatabase.instance.database;
