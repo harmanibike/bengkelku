@@ -30,7 +30,7 @@ class AssetInventoryRepository {
     return rows.isEmpty ? null : rows.first;
   }
 
-  Future<String> _nextCode(Database db) async {
+  Future<String> _nextCode(DatabaseExecutor db) async {
     final year = DateTime.now().year;
     final prefix = 'AST-$year-';
     final rows = await db.rawQuery(
