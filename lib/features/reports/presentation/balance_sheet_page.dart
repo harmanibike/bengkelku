@@ -139,7 +139,9 @@ class _BalanceSheetPageState extends State<BalanceSheetPage> {
             ]),
             _section('MODAL / EKUITAS', [
               _line('Modal pemilik', d['capital'], indent: true),
-              _line('Laba (rugi) berjalan', d['retained_profit'], indent: true),
+              _line('Laba (rugi) sebelum penyusutan', d['retained_profit_before_depreciation'], indent: true),
+              _line('Akumulasi penyusutan inventaris', -((d['accumulated_asset_depreciation'] as num?)?.toInt() ?? 0), indent: true),
+              _line('Laba (rugi) setelah penyusutan', d['retained_profit'], indent: true),
               const Divider(), _line('TOTAL EKUITAS', d['total_equity'], bold: true),
             ]),
             Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(children: [
