@@ -193,6 +193,31 @@ void main() {
     expect(await repository.getNetBookValue(), 900000);
   });
 
+  test('rejects partial maintenance payment until payable tracking is implemented', () async {
+    final repository = AssetInventoryRepository();
+    final db = await AppDatabase.instance.database;
+    final id = await repository.createAsset(
+      name: 'Kompresor Uji',
+      category: 'Mesin Bengkel',
+      quantity: 1,
+      unit: 'unit',
+      acquisitionCost: 1000000,
+    );
+
+    await expectLater(
+      repository.addMaintenance(
+        assetId: id,
+        maintenanceType: 'Perbaikan',
+        serviceDate: DateTime(2026, 12, 1),
+        cost: 150000,
+        cashPaidNow: 100000,
+      ),
+      throwsArgumentError,
+    );
+    expect(await repository.getMaintenance(id), isEmpty);
+    expect(await db.query('cash_transactions'), isEmpty);
+  });
+
   test('maintenance keeps history and records cash expense only for paid amount', () async {
     final repository = AssetInventoryRepository();
     final db = await AppDatabase.instance.database;
