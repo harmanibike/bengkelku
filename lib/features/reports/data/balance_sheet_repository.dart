@@ -46,6 +46,49 @@ class BalanceSheetRepository {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// Neraca tetap memasukkan stok yang masih ada walaupun master produk
+  /// dinonaktifkan. Status aktif hanya mengatur penjualan, bukan kepemilikan aset.
+  Future<int> _getInventoryAssetValue(Database db) async {
+    final rows = await db.rawQuery("""
+      SELECT COALESCE(SUM(value), 0) AS total FROM (
+        SELECT CASE
+          WHEN COALESCE(b.batch_qty, 0) < p.stock
+            THEN COALESCE(b.batch_value, 0)
+              + (p.stock - COALESCE(b.batch_qty, 0)) * p.purchase_price
+          ELSE COALESCE(b.batch_value, 0)
+        END AS value
+        FROM products p
+        LEFT JOIN (
+          SELECT product_id, SUM(quantity_remaining) AS batch_qty,
+            SUM(quantity_remaining * unit_cost) AS batch_value
+          FROM inventory_cost_batches
+          WHERE quantity_remaining > 0 AND variant_id IS NULL
+          GROUP BY product_id
+        ) b ON b.product_id = p.id
+        WHERE p.track_stock = 1 AND p.stock > 0
+
+        UNION ALL
+
+        SELECT CASE
+          WHEN COALESCE(b.batch_qty, 0) < v.stock
+            THEN COALESCE(b.batch_value, 0)
+              + (v.stock - COALESCE(b.batch_qty, 0)) * v.purchase_price
+          ELSE COALESCE(b.batch_value, 0)
+        END AS value
+        FROM product_variants v
+        LEFT JOIN (
+          SELECT variant_id, SUM(quantity_remaining) AS batch_qty,
+            SUM(quantity_remaining * unit_cost) AS batch_value
+          FROM inventory_cost_batches
+          WHERE quantity_remaining > 0 AND variant_id IS NOT NULL
+          GROUP BY variant_id
+        ) b ON b.variant_id = v.id
+        WHERE v.track_stock = 1 AND v.stock > 0
+      )
+    """);
+    return (rows.first['total'] as num?)?.toInt() ?? 0;
+  }
+
   Future<Map<String, Object?>> getBalanceSheet() async {
     AuthSession.instance.requireCashierOrAdmin('Neraca hanya dapat diakses Admin dan Kasir.');
     final db = await _db;
@@ -92,7 +135,7 @@ class BalanceSheetRepository {
         WHEN category='Tarik Modal' THEN -amount ELSE 0 END),0) AS amount
       FROM cash_transactions WHERE category IN ('Modal Awal','Tarik Modal')
     """);
-    final stock = await ReportRepository().getCurrentStockValuation();
+    final inventory = await _getInventoryAssetValue(db);
     final now = DateTime.now();
     final profit = await ReportRepository().getSummary(
       start: DateTime(2000), end: DateTime(now.year, now.month, now.day).add(const Duration(days: 1)),
@@ -101,7 +144,6 @@ class BalanceSheetRepository {
     int val(Map<String, Object?> row, String key) => (row[key] as num?)?.toInt() ?? 0;
     final cash = opening['cash']! + val(cashRows.first, 'cash');
     final bank = opening['bank']! + val(cashRows.first, 'bank');
-    final inventory = stock['cost_value'] ?? 0;
     final receivable = val(receivableRows.first, 'amount');
     final otherAssets = opening['other_assets']!;
     final fixedAssets = (opening['fixed_assets']! - opening['depreciation']!).clamp(0, 9000000000000000);
@@ -126,6 +168,7 @@ class BalanceSheetRepository {
       'total_liabilities_equity': totalLiabilities + totalEquity,
       'difference': totalAssets - totalLiabilities - totalEquity,
       'inventory_is_estimate': true,
+      'inventory_includes_inactive_products': true,
     };
   }
 }
