@@ -127,6 +127,9 @@ class AssetInventoryRepository {
       final oldRows = await txn.query('assets', where: 'id = ?', whereArgs: [id], limit: 1);
       if (oldRows.isEmpty) throw StateError('Inventaris tidak ditemukan.');
       final old = oldRows.first;
+      if (old['usage_status']?.toString() != 'disposed' && usageStatus == 'disposed') {
+        throw StateError('Pelepasan aset belum didukung. Status tidak diubah agar nilai aset tidak hilang dari neraca tanpa pencatatan hasil pelepasan.');
+      }
       final now = DateTime.now().toIso8601String();
       final wasSample = (old['is_sample'] as num? ?? 0) == 1;
       final becomesReal = wasSample && acquisitionCost > 0;
