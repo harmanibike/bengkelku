@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../core/formatters/currency_input_formatter.dart';
 
@@ -106,6 +107,21 @@ class _PurchasesPageState extends State<PurchasesPage> {
     String paymentMethod = 'Tunai';
     String? errorText;
 
+    Future<void> choosePurchaseProduct(Map<String, Object?> product, void Function(void Function()) updateDialog) async {
+      final selectedId = product['id'] as int;
+      final nextVariants = await _products.getProductVariants(selectedId);
+      if (!mounted) return;
+      updateDialog(() {
+        productId = selectedId;
+        purchaseQuantityMode = 'base';
+        qty.text = '1';
+        variants = nextVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
+        variantId = variants.isEmpty ? null : variants.first['id'] as int;
+        final selectedVariant = variants.isEmpty ? null : variants.first;
+        cost.text = formatCurrencyInput(selectedVariant?['purchase_price'] ?? product['purchase_price'] ?? 0);
+      });
+    }
+
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -171,10 +187,57 @@ class _PurchasesPageState extends State<PurchasesPage> {
                     const SizedBox(height: 4),
                     TextField(
                       controller: productSearch,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Cari produk (nama / SKU / barcode)',
-                        prefixIcon: Icon(Icons.search),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: IconButton(
+                          tooltip: 'Scan barcode',
+                          icon: const Icon(Icons.qr_code_scanner),
+                          onPressed: () async {
+                            final scannedCode = await showDialog<String>(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (scanContext) => AlertDialog(
+                                title: const Text('Scan barcode produk'),
+                                content: SizedBox(
+                                  width: 360,
+                                  height: 300,
+                                  child: MobileScanner(
+                                    onDetect: (capture) {
+                                      final code = capture.barcodes
+                                          .map((barcode) => barcode.rawValue)
+                                          .whereType<String>()
+                                          .firstWhere((value) => value.trim().isNotEmpty, orElse: () => '');
+                                      if (code.isNotEmpty && Navigator.of(scanContext).canPop()) {
+                                        Navigator.of(scanContext).pop(code.trim());
+                                      }
+                                    },
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.of(scanContext).pop(),
+                                    child: const Text('Batal'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (scannedCode == null || !context.mounted) return;
+                            final matched = products.where((product) =>
+                              (product['barcode']?.toString().trim() ?? '') == scannedCode
+                            ).toList();
+                            if (matched.isNotEmpty) {
+                              await choosePurchaseProduct(matched.first, setDialogState);
+                              productSearch.text = scannedCode;
+                            } else {
+                              setDialogState(() => productSearch.text = scannedCode);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Barcode $scannedCode belum terdaftar.')),
+                              );
+                            }
+                          },
+                        ),
+                        border: const OutlineInputBorder(),
                       ),
                       onChanged: (_) => setDialogState(() {}),
                     ),
@@ -195,20 +258,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                           'Stok ${p['stock'] ?? 0}',
                         ].join(' • ')),
                         selected: productId == p['id'],
-                        onTap: () async {
-                          final selectedId = p['id'] as int;
-                          final nextVariants = await _products.getProductVariants(selectedId);
-                          if (!context.mounted) return;
-                          setDialogState(() {
-                            productId = selectedId;
-                            purchaseQuantityMode = 'base';
-                            qty.text = '1';
-                            variants = nextVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
-                            variantId = variants.isEmpty ? null : variants.first['id'] as int;
-                            final selectedVariant = variants.isEmpty ? null : variants.first;
-                            cost.text = formatCurrencyInput(selectedVariant?['purchase_price'] ?? p['purchase_price'] ?? 0);
-                          });
-                        },
+                        onTap: () => choosePurchaseProduct(p, setDialogState),
                       )),
                     if (productSearch.text.trim().isEmpty)
                       const Text('Ketik nama, SKU, atau barcode untuk mencari barang.', style: TextStyle(fontSize: 12, color: Colors.grey)),
