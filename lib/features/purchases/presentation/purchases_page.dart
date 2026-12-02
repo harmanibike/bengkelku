@@ -124,7 +124,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
         variantId = preferred.isNotEmpty
             ? preferred.first['id'] as int
             : (variants.isEmpty ? null : variants.first['id'] as int);
-        final selectedVariant = variants.where((item) => item['id'] == variantId).firstOrNull;
+        final selectedVariants = variants.where((item) => item['id'] == variantId).toList();
+        final selectedVariant = selectedVariants.isEmpty ? null : selectedVariants.first;
         cost.text = formatCurrencyInput(selectedVariant?['purchase_price'] ?? product['purchase_price'] ?? 0);
       });
     }
