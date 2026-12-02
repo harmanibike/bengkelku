@@ -396,7 +396,8 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                           final returned = item['returned_quantity'] as int? ?? 0;
                           final available = item['returnable_quantity'] as int? ?? 0;
                           final current = quantities[id] ?? 0;
-                          final tracked = (item['package_tracking_enabled'] as num?)?.toInt() == 1;
+                          final isVariant = item['variant_id'] != null;
+                          final tracked = !isVariant && (item['package_tracking_enabled'] as num?)?.toInt() == 1;
                           final packageSize = (item['package_size'] as num?)?.toInt() ?? 0;
                           final sealedAvailable = (item['source_sealed_packages'] as num?)?.toInt() ?? 0;
                           final looseAvailable = (item['source_open_quantity'] as num?)?.toInt() ?? 0;
@@ -412,7 +413,12 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                                 Text('Pesanan $bought • Diterima $received • Sudah retur $returned • Bisa retur $available',
                                   style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                                if (tracked) ...[
+                                if (isVariant)
+                                  const Text(
+                                    'Retur varian belum tersedia. Pilihan ini dinonaktifkan agar stok varian tidak berubah keliru.',
+                                    style: TextStyle(fontSize: 10, color: Colors.deepOrange),
+                                  )
+                                else if (tracked) ...[
                                   const SizedBox(height: 5),
                                   Text('Asal faktur ini: $sealedAvailable kemasan utuh • $looseAvailable barang lepas',
                                     style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
