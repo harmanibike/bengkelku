@@ -33,7 +33,7 @@ void main() {
     }
   });
 
-  test('upgrades a v48 database to v57 without changing existing transactions',
+  test('upgrades a v48 database to v58 without changing existing transactions',
       () async {
     final legacyPath = '${testDirectory.path}/bengkelku_pos.db';
     final legacyDb = await databaseFactory.openDatabase(
@@ -146,7 +146,7 @@ void main() {
 
     expect(
       Sqflite.firstIntValue(await upgradedDb.rawQuery('PRAGMA user_version')),
-      57,
+      58,
     );
     expect(
       (await upgradedDb.query('products', where: 'id = ?', whereArgs: [7]))
@@ -217,5 +217,8 @@ void main() {
     expect(await upgradedDb.query('assets'), isEmpty);
     expect(await upgradedDb.query('asset_events'), isEmpty);
     expect(await upgradedDb.query('asset_maintenance'), isEmpty);
+    final assetColumns = (await upgradedDb.rawQuery('PRAGMA table_info(assets)'))
+        .map((row) => row['name']).toSet();
+    expect(assetColumns, contains('is_sample'));
   });
 }
