@@ -115,9 +115,10 @@ class SaleRepository {
 
     // Gabungkan baris produk yang sama sebelum memeriksa stok.
     // Ini mencegah stok diperiksa berulang terhadap angka stok awal yang sama.
-    final mergedItems = <int, Map<String, Object?>>{};
+    final mergedItems = <String, Map<String, Object?>>{};
     for (final item in items) {
       final productId = item['product_id'] as int;
+      final variantId = item['variant_id'] as int?;
       final quantity = item['quantity'] as int;
       final unitPrice = item['unit_price'] as int;
       if (quantity <= 0) {
@@ -127,16 +128,19 @@ class SaleRepository {
         throw ArgumentError('Harga jual tidak valid.');
       }
 
-      final existing = mergedItems[productId];
+      final key = '$productId:${variantId ?? 0}';
+      final existing = mergedItems[key];
       if (existing == null) {
-        mergedItems[productId] = {
+        mergedItems[key] = {
           'product_id': productId,
+          'variant_id': variantId,
+          'product_name': item['product_name'] ?? item['name'],
           'quantity': quantity,
           'unit_price': unitPrice,
         };
       } else {
         if (existing['unit_price'] != unitPrice) {
-          throw ArgumentError('Harga produk yang sama tidak boleh berbeda dalam satu transaksi.');
+          throw ArgumentError('Harga varian yang sama tidak boleh berbeda dalam satu transaksi.');
         }
         existing['quantity'] = (existing['quantity'] as int) + quantity;
       }
@@ -163,10 +167,27 @@ class SaleRepository {
         );
         if (rows.isEmpty) throw StateError('Produk tidak ditemukan atau nonaktif.');
         final product = rows.first;
-        final tracksStock = (product['track_stock'] as int? ?? 1) == 1;
-        final stockBefore = product['stock'] as int? ?? 0;
+        final variantId = item['variant_id'] as int?;
+        Map<String, Object?> owner = product;
+        var ownerTable = 'products';
+        var ownerId = productId;
+        if (variantId != null) {
+          final variants = await txn.query(
+            'product_variants',
+            where: 'id = ? AND product_id = ? AND is_active = 1',
+            whereArgs: [variantId, productId],
+            limit: 1,
+          );
+          if (variants.isEmpty) throw StateError('Varian produk tidak ditemukan atau nonaktif.');
+          owner = variants.first;
+          ownerTable = 'product_variants';
+          ownerId = variantId;
+        }
+        final tracksStock = (owner['track_stock'] as int? ?? 1) == 1;
+        final stockBefore = owner['stock'] as int? ?? 0;
         if (tracksStock && stockBefore < quantity) {
-          throw StateError('Stok ${product['name']} tidak cukup. Tersedia: $stockBefore.');
+          final label = item['product_name']?.toString() ?? product['name']?.toString() ?? 'Produk';
+          throw StateError('Stok $label tidak cukup. Tersedia: $stockBefore.');
         }
         final unitPrice = item['unit_price'] as int;
         if (unitPrice < 0) throw ArgumentError('Harga jual tidak valid.');
@@ -174,6 +195,11 @@ class SaleRepository {
         subtotal += lineTotal;
         checkedItems.add({
           'product': product,
+          'owner': owner,
+          'owner_table': ownerTable,
+          'owner_id': ownerId,
+          'variant_id': variantId,
+          'product_name': item['product_name'] ?? owner['name'] ?? product['name'],
           'quantity': quantity,
           'unit_price': unitPrice,
           'subtotal': lineTotal,
@@ -255,30 +281,38 @@ class SaleRepository {
         final quantity = item['quantity'] as int;
         final unitPrice = item['unit_price'] as int;
         final lineTotal = item['subtotal'] as int;
+        final variantId = item['variant_id'] as int?;
+        final owner = item['owner'] as Map<String, Object?>;
+        final ownerTable = item['owner_table'] as String;
+        final ownerId = item['owner_id'] as int;
         final saleItemId = await txn.insert('sale_items', {
           'sale_id': saleId,
           'product_id': product['id'],
-          'product_name': product['name'],
+          'variant_id': variantId,
+          'product_name': item['product_name'],
           'quantity': quantity,
           'unit_price': unitPrice,
-          'purchase_price': product['purchase_price'] ?? 0,
+          'purchase_price': owner['purchase_price'] ?? product['purchase_price'] ?? 0,
           'discount': 0,
           'subtotal': lineTotal,
         });
 
         if (item['tracks_stock'] == true) {
-          await ProductPackageAllocationRepository.consumeForSale(
-            txn,
-            productId: product['id'] as int,
-            saleId: saleId,
-            saleItemId: saleItemId,
-            quantity: quantity,
-            stockBefore: item['stock_before'] as int,
-            createdAt: now.toIso8601String(),
-          );
+          if (variantId == null) {
+            await ProductPackageAllocationRepository.consumeForSale(
+              txn,
+              productId: product['id'] as int,
+              saleId: saleId,
+              saleItemId: saleItemId,
+              quantity: quantity,
+              stockBefore: item['stock_before'] as int,
+              createdAt: now.toIso8601String(),
+            );
+          }
           final batchCost = await _consumeCostBatches(
             txn,
             productId: product['id'] as int,
+            variantId: variantId,
             saleId: saleId,
             saleItemId: saleItemId,
             quantity: quantity,
@@ -289,12 +323,13 @@ class SaleRepository {
           }
           final before = item['stock_before'] as int;
           final after = before - quantity;
-          await txn.update('products', {
+          await txn.update(ownerTable, {
             'stock': after,
             'updated_at': now.toIso8601String(),
-          }, where: 'id = ?', whereArgs: [product['id']]);
+          }, where: 'id = ?', whereArgs: [ownerId]);
           await txn.insert('stock_movements', {
             'product_id': product['id'],
+            'variant_id': variantId,
             'movement_type': 'out',
             'quantity': quantity,
             'stock_before': before,
@@ -400,14 +435,15 @@ class SaleRepository {
   Future<int> _consumeCostBatches(
     Transaction txn, {
     required int productId,
+    int? variantId,
     required int saleId,
     required int saleItemId,
     required int quantity,
   }) async {
     final batches = await txn.query(
       'inventory_cost_batches',
-      where: 'product_id = ? AND variant_id IS NULL AND quantity_remaining > 0',
-      whereArgs: [productId],
+      where: 'product_id = ? AND ${variantId == null ? 'variant_id IS NULL' : 'variant_id = ?'} AND quantity_remaining > 0',
+      whereArgs: variantId == null ? [productId] : [productId, variantId],
       orderBy: 'received_at ASC, id ASC',
     );
     var remaining = quantity;
@@ -650,15 +686,18 @@ class SaleRepository {
         if (quantity <= 0) continue;
 
         if (batchAllocations.isEmpty) {
-          final matchingItems = legacySaleItems.where(
-            (item) => item['product_id'] == productId,
+          final variantId = (movement['variant_id'] as num?)?.toInt();
+        final matchingItems = legacySaleItems.where(
+            (item) => item['product_id'] == productId &&
+              ((item['variant_id'] as num?)?.toInt() == variantId),
           );
           final unitCost = matchingItems.isEmpty
               ? 0
               : matchingItems.first['purchase_price'] as int? ?? 0;
           await txn.insert('inventory_cost_batches', {
             'product_id': productId,
-            'batch_code': 'CANCEL-$id-$productId',
+            'variant_id': variantId,
+            'batch_code': 'CANCEL-$id-$productId-${variantId ?? 0}',
             'quantity_received': quantity,
             'quantity_remaining': quantity,
             'unit_cost': unitCost,
@@ -667,29 +706,32 @@ class SaleRepository {
           });
         }
 
-        final products = await txn.query(
-          'products',
+        final variantId = (movement['variant_id'] as num?)?.toInt();
+        final ownerTable = variantId == null ? 'products' : 'product_variants';
+        final ownerRows = await txn.query(
+          ownerTable,
           columns: ['id', 'stock'],
           where: 'id = ?',
-          whereArgs: [productId],
+          whereArgs: [variantId ?? productId],
           limit: 1,
         );
-        if (products.isEmpty) {
+        if (ownerRows.isEmpty) {
           throw StateError(
-            'Produk dari transaksi $invoice tidak ditemukan. Pembatalan dihentikan agar stok tidak salah.',
+            'Produk/varian dari transaksi $invoice tidak ditemukan. Pembatalan dihentikan agar stok tidak salah.',
           );
         }
 
-        final before = products.first['stock'] as int? ?? 0;
+        final before = (ownerRows.first['stock'] as num?)?.toInt() ?? 0;
         final after = before + quantity;
         await txn.update(
-          'products',
+          ownerTable,
           {'stock': after, 'updated_at': now},
           where: 'id = ?',
-          whereArgs: [productId],
+          whereArgs: [variantId ?? productId],
         );
         await txn.insert('stock_movements', {
           'product_id': productId,
+          'variant_id': variantId,
           'movement_type': 'in',
           'quantity': quantity,
           'stock_before': before,
