@@ -62,7 +62,7 @@ class AssetInventoryRepository {
     if (name.trim().isEmpty) throw ArgumentError('Nama inventaris wajib diisi.');
     if (quantity < 1 || acquisitionCost < 0 || residualValue < 0 ||
         residualValue > acquisitionCost || usefulLifeMonths < 0 ||
-        cashPaidNow < 0 || cashPaidNow > acquisitionCost) {
+        cashPaidNow < 0 || (cashPaidNow != 0 && cashPaidNow != acquisitionCost)) {
       throw ArgumentError('Periksa jumlah, harga, nilai sisa, umur manfaat, dan pembayaran.');
     }
     final db = await _db;
@@ -221,7 +221,7 @@ class AssetInventoryRepository {
     final rows = await db.query('assets', columns: [
       'acquisition_cost', 'residual_value', 'useful_life_months',
       'depreciation_method', 'acquired_at',
-    ], where: 'is_active = 1');
+    ], where: "usage_status != 'disposed'");
     final date = asOf ?? DateTime.now();
     var total = 0;
     for (final row in rows) {
@@ -231,8 +231,9 @@ class AssetInventoryRepository {
       final acquired = DateTime.tryParse(row['acquired_at']?.toString() ?? '');
       var depreciation = 0;
       if (life > 0 && acquired != null && date.isAfter(acquired)) {
-        final months = ((date.year - acquired.year) * 12 + date.month - acquired.month)
-            .clamp(0, life);
+        var elapsedMonths = (date.year - acquired.year) * 12 + date.month - acquired.month;
+        if (date.day < acquired.day) elapsedMonths--;
+        final months = elapsedMonths.clamp(0, life);
         depreciation = (((cost - residual) / life) * months).floor();
       }
       total += (cost - depreciation).clamp(residual, cost);
