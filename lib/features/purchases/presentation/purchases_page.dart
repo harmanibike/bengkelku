@@ -564,6 +564,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final items = await _purchases.getPurchaseItems(purchaseId);
     if (!mounted) return;
     final controllers = <int, TextEditingController>{};
+    final sellingPriceControllers = <int, TextEditingController>{};
     final sealedControllers = <int, TextEditingController>{};
     final looseControllers = <int, TextEditingController>{};
     for (final item in items) {
@@ -572,6 +573,9 @@ class _PurchasesPageState extends State<PurchasesPage> {
       final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
       if (ordered > received) {
         controllers[id] = TextEditingController();
+        sellingPriceControllers[id] = TextEditingController(
+          text: formatCurrencyInput(item['current_selling_price'] ?? 0),
+        );
         if ((item['package_tracking_enabled'] as num?)?.toInt() == 1) {
           sealedControllers[id] = TextEditingController();
           looseControllers[id] = TextEditingController();
@@ -617,6 +621,17 @@ class _PurchasesPageState extends State<PurchasesPage> {
                               controller: controllers[id],
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(labelText: 'Diterima sekarang', isDense: true, border: OutlineInputBorder()),
+                            ),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: sellingPriceControllers[id],
+                              keyboardType: TextInputType.number,
+                              inputFormatters: const [CurrencyInputFormatter()],
+                              decoration: InputDecoration(
+                                labelText: 'Harga jual per ${item['base_unit_name'] ?? item['product_unit'] ?? 'satuan'}',
+                                isDense: true,
+                                border: const OutlineInputBorder(),
+                              ),
                             ),
                             if (sealedControllers.containsKey(id)) ...[
                               const SizedBox(height: 6),
@@ -684,9 +699,19 @@ class _PurchasesPageState extends State<PurchasesPage> {
                     setDialogState(() => error = 'Rincian kemasan utuh dan barang lepas wajib diisi dan jumlahnya harus sama dengan jumlah diterima.');
                     return;
                   }
+                  final sellingPrices = <int, int>{};
+                  for (final entry in values.entries) {
+                    final priceText = sellingPriceControllers[entry.key]!.text.trim();
+                    if (priceText.isEmpty) {
+                      setDialogState(() => error = 'Harga jual wajib diisi untuk barang yang diterima.');
+                      return;
+                    }
+                    sellingPrices[entry.key] = parseCurrencyInput(priceText);
+                  }
                   Navigator.pop(dialogContext, {
                     'quantities': values,
                     'packageBreakdowns': breakdowns,
+                    'sellingPrices': sellingPrices,
                   });
                 },
                 child: const Text('Simpan Penerimaan'),
@@ -699,6 +724,9 @@ class _PurchasesPageState extends State<PurchasesPage> {
     for (final controller in controllers.values) {
       controller.dispose();
     }
+    for (final controller in sellingPriceControllers.values) {
+      controller.dispose();
+    }
     for (final controller in sealedControllers.values) {
       controller.dispose();
     }
@@ -708,11 +736,13 @@ class _PurchasesPageState extends State<PurchasesPage> {
     if (receiptResult == null || !mounted) return;
     final quantities = receiptResult['quantities'] as Map<int, int>;
     final packageBreakdowns = receiptResult['packageBreakdowns'] as Map<int, Map<String, int>>;
+    final sellingPrices = receiptResult['sellingPrices'] as Map<int, int>;
     try {
       await _purchases.receivePurchaseItems(
         purchaseId: purchaseId,
         receivedQuantities: quantities,
         packageBreakdowns: packageBreakdowns,
+        sellingPrices: sellingPrices,
       );
       await _reload();
       if (mounted) {
