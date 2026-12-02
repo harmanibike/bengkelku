@@ -101,7 +101,7 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
             const SizedBox(height: 8),
             TextFormField(controller: paid, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Dibayar dari kas sekarang (opsional)', prefixText: 'Rp ')),
             TextFormField(controller: notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Catatan')),
-            const Padding(padding: EdgeInsets.only(top: 8), child: Text('Harga perolehan dicatat sebagai nilai total seluruh jumlah. Isi pembayaran kas hanya untuk pembelian yang benar-benar dibayar melalui kas Bike POS agar tidak menggandakan transaksi lama.', style: TextStyle(fontSize: 11, color: Colors.grey))),
+            const Padding(padding: EdgeInsets.only(top: 8), child: Text('Harga perolehan dicatat sebagai nilai total seluruh jumlah. Isi pembayaran kas sebesar harga perolehan penuh hanya untuk pembelian yang dibayar lunas melalui kas Bike POS. Biarkan 0 untuk aset lama/saldo awal agar tidak menggandakan transaksi.', style: TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ))),
         actions: [
