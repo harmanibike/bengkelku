@@ -291,7 +291,7 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
         child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextFormField(controller: type, decoration: const InputDecoration(labelText: 'Jenis perawatan'), validator: (v) => v == null || v.trim().isEmpty ? 'Wajib diisi' : null),
           TextFormField(controller: cost, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Total biaya', prefixText: 'Rp ')),
-          TextFormField(controller: paid, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Dibayar dari kas sekarang', prefixText: 'Rp ')),
+          TextFormField(controller: paid, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Dibayar dari kas sekarang', helperText: 'Isi Rp0 atau lunas. Pembayaran sebagian belum didukung.', prefixText: 'Rp ')),
           TextFormField(controller: nextDate, decoration: const InputDecoration(labelText: 'Jadwal perawatan berikutnya (YYYY-MM-DD)')),
           TextFormField(controller: notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Catatan')),
         ])),
