@@ -63,7 +63,7 @@ class SaleRepository {
     AuthSession.instance.requireCashierOrAdmin('Akun Mekanik tidak memiliki akses penjualan.');
     final db = await _db;
     final term = keyword.trim();
-    return db.query(
+    final products = await db.query(
       'products',
       where: term.isEmpty
           ? 'is_active = 1'
@@ -71,6 +71,26 @@ class SaleRepository {
       whereArgs: term.isEmpty ? null : ['%$term%', '%$term%', '%$term%'],
       orderBy: 'name COLLATE NOCASE ASC',
     );
+    final variants = await db.rawQuery('''
+      SELECT
+        p.id AS id,
+        v.id AS variant_id,
+        p.name || ' - ' || v.name AS name,
+        p.name AS parent_name,
+        p.unit AS unit,
+        v.sku AS sku,
+        v.barcode AS barcode,
+        v.selling_price AS selling_price,
+        v.stock AS stock,
+        v.track_stock AS track_stock,
+        v.is_active AS is_active
+      FROM product_variants v
+      JOIN products p ON p.id = v.product_id
+      WHERE p.is_active = 1 AND v.is_active = 1
+        ${term.isEmpty ? '' : 'AND (p.name LIKE ? OR v.name LIKE ? OR v.sku LIKE ? OR v.barcode LIKE ?)'}
+      ORDER BY p.name COLLATE NOCASE ASC, v.name COLLATE NOCASE ASC
+    ''', term.isEmpty ? [] : ['%$term%', '%$term%', '%$term%', '%$term%']);
+    return [...products, ...variants];
   }
 
   Future<List<Map<String, Object?>>> getHeldTransactions() async {
