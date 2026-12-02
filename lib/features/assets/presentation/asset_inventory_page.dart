@@ -79,7 +79,7 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
             TextFormField(controller: life, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Umur manfaat (bulan, 0 = tanpa penyusutan)')),
             TextFormField(controller: location, decoration: const InputDecoration(labelText: 'Lokasi penyimpanan')),
             DropdownButtonFormField<String>(
-              value: condition,
+              initialValue: condition,
               decoration: const InputDecoration(labelText: 'Kondisi'),
               items: const [
                 DropdownMenuItem(value: 'good', child: Text('Baik')),
@@ -89,7 +89,7 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
               onChanged: (v) => setDialogState(() => condition = v ?? 'good'),
             ),
             DropdownButtonFormField<String>(
-              value: status,
+              initialValue: status,
               decoration: const InputDecoration(labelText: 'Status penggunaan'),
               items: const [
                 DropdownMenuItem(value: 'available', child: Text('Tersedia')),
