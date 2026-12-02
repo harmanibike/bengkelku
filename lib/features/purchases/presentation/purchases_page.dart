@@ -51,6 +51,14 @@ class _PurchasesPageState extends State<PurchasesPage> {
     return double.tryParse(value.trim().replaceAll(',', '.'));
   }
 
+  double _receiptHpp(Map<String, Object?> item) {
+    final quantity = (item['quantity'] as num?)?.toDouble() ?? 0;
+    final landedTotal = (item['allocated_landed_total'] as num?)?.toDouble();
+    if (quantity > 0 && landedTotal != null) return landedTotal / quantity;
+    return ((item['allocated_unit_cost'] as num?) ??
+        (item['unit_cost'] as num?) ?? 0).toDouble();
+  }
+
   String _money(Object? value) {
     final amount = value is num ? value.toInt() : 0;
     final digits = amount.toString();
@@ -590,8 +598,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
       if (ordered > received) {
         controllers[id] = TextEditingController();
         final currentSellingPrice = (item['current_selling_price'] as num?)?.toDouble() ?? 0;
-        final hpp = ((item['allocated_unit_cost'] as num?) ??
-            (item['unit_cost'] as num?) ?? 0).toDouble();
+        final hpp = _receiptHpp(item);
         sellingPriceControllers[id] = TextEditingController(
           text: formatCurrencyInput(currentSellingPrice),
         );
@@ -652,8 +659,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                               keyboardType: TextInputType.number,
                               inputFormatters: const [CurrencyInputFormatter()],
                               onChanged: (value) {
-                                final hpp = ((item['allocated_unit_cost'] as num?) ??
-                                    (item['unit_cost'] as num?) ?? 0).toDouble();
+                                final hpp = _receiptHpp(item);
                                 if (hpp <= 0) {
                                   profitPercentControllers[id]!.text = '';
                                   return;
