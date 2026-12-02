@@ -147,7 +147,9 @@ class BalanceSheetRepository {
     final bank = opening['bank']! + val(cashRows.first, 'bank');
     final receivable = val(receivableRows.first, 'amount');
     final otherAssets = opening['other_assets']!;
-    final registeredAssetBookValue = await AssetInventoryRepository().getNetBookValue(asOf: now);
+    final assetRepository = AssetInventoryRepository();
+    final registeredAssetBookValue = await assetRepository.getNetBookValue(asOf: now);
+    final accumulatedAssetDepreciation = await assetRepository.getAccumulatedDepreciation(asOf: now);
     final openingFixedAssets = (opening['fixed_assets']! - opening['depreciation']!).clamp(0, 9000000000000000);
     final fixedAssets = openingFixedAssets + registeredAssetBookValue;
     final totalAssets = cash + bank + inventory + receivable + otherAssets + fixedAssets;
@@ -157,7 +159,8 @@ class BalanceSheetRepository {
     final otherLiabilities = opening['other_liabilities']!;
     final totalLiabilities = supplierPayable + customerDeposit + heldTips + otherLiabilities;
     final capital = opening['capital']! + val(capitalRows.first, 'amount');
-    final retainedProfit = (profit['profit_after_recorded_operating_expense'] as num?)?.toInt() ?? 0;
+    final retainedProfit = ((profit['profit_after_recorded_operating_expense'] as num?)?.toInt() ?? 0)
+        - accumulatedAssetDepreciation;
     final totalEquity = capital + retainedProfit;
     return {
       'as_of': now,
@@ -166,6 +169,7 @@ class BalanceSheetRepository {
       'other_assets': otherAssets, 'fixed_assets': fixedAssets,
       'opening_fixed_assets': openingFixedAssets,
       'registered_asset_book_value': registeredAssetBookValue,
+      'accumulated_asset_depreciation': accumulatedAssetDepreciation,
       'total_assets': totalAssets,
       'supplier_payable': supplierPayable, 'customer_deposit': customerDeposit,
       'held_tips': heldTips, 'other_liabilities': otherLiabilities,
