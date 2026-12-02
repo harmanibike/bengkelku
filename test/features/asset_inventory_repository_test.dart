@@ -66,6 +66,7 @@ void main() {
 
     final value = await repository.getNetBookValue(asOf: DateTime(2026, 1, 1));
     expect(value, 840000);
+    expect(await repository.getAccumulatedDepreciation(asOf: DateTime(2026, 1, 1)), 360000);
   });
 
   test('archiving hides an asset from active list but does not erase its balance sheet value', () async {
@@ -107,7 +108,7 @@ void main() {
     expect(await repository.getMaintenance(id), hasLength(1));
     expect(await repository.getEvents(id), hasLength(2));
     final cash = (await db.query('cash_transactions',
-      where: "reference_type = 'asset_maintenance' AND reference_id = ?",
+      where: "reference_type = 'manual_cash' AND reference_id = ?",
       whereArgs: [maintenanceId])).single;
     expect(cash['amount'], 150000);
   });
