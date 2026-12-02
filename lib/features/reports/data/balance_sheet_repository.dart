@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../../core/auth/auth_session.dart';
 import '../../../core/database/app_database.dart';
 import 'report_repository.dart';
+import '../../assets/data/asset_inventory_repository.dart';
 
 class BalanceSheetRepository {
   static const _settingsKey = 'balance_sheet_opening_v1';
@@ -146,7 +147,9 @@ class BalanceSheetRepository {
     final bank = opening['bank']! + val(cashRows.first, 'bank');
     final receivable = val(receivableRows.first, 'amount');
     final otherAssets = opening['other_assets']!;
-    final fixedAssets = (opening['fixed_assets']! - opening['depreciation']!).clamp(0, 9000000000000000);
+    final registeredAssetBookValue = await AssetInventoryRepository().getNetBookValue(asOf: now);
+    final openingFixedAssets = (opening['fixed_assets']! - opening['depreciation']!).clamp(0, 9000000000000000);
+    final fixedAssets = openingFixedAssets + registeredAssetBookValue;
     final totalAssets = cash + bank + inventory + receivable + otherAssets + fixedAssets;
     final supplierPayable = val(payableRows.first, 'amount');
     final customerDeposit = val(walletRows.first, 'amount');
@@ -160,7 +163,10 @@ class BalanceSheetRepository {
       'as_of': now,
       'opening': opening,
       'cash': cash, 'bank': bank, 'inventory': inventory, 'receivable': receivable,
-      'other_assets': otherAssets, 'fixed_assets': fixedAssets, 'total_assets': totalAssets,
+      'other_assets': otherAssets, 'fixed_assets': fixedAssets,
+      'opening_fixed_assets': openingFixedAssets,
+      'registered_asset_book_value': registeredAssetBookValue,
+      'total_assets': totalAssets,
       'supplier_payable': supplierPayable, 'customer_deposit': customerDeposit,
       'held_tips': heldTips, 'other_liabilities': otherLiabilities,
       'total_liabilities': totalLiabilities, 'capital': capital,
