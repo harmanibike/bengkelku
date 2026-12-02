@@ -215,6 +215,127 @@ class AssetInventoryRepository {
     });
   }
 
+  Future<int> getSampleCount() async {
+    AuthSession.instance.requireCashierOrAdmin('Inventaris hanya dapat diakses Admin dan Kasir.');
+    final db = await _db;
+    final rows = await db.rawQuery('SELECT COUNT(*) AS total FROM assets WHERE is_sample = 1');
+    return (rows.first['total'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Adds a complete, zero-value workshop inventory demo once.
+  /// Demo rows never create cash transactions or balance-sheet value.
+  Future<int> seedExampleData() async {
+    AuthSession.instance.requireAdmin('Hanya Admin yang dapat memuat contoh inventaris.');
+    final db = await _db;
+    return db.transaction((txn) async {
+      final existing = await txn.rawQuery('SELECT COUNT(*) AS total FROM assets WHERE is_sample = 1');
+      if (((existing.first['total'] as num?)?.toInt() ?? 0) > 0) return 0;
+
+      final now = DateTime.now();
+      final date = (int monthsAgo) => DateTime(now.year, now.month - monthsAgo, 1).toIso8601String();
+      final examples = <Map<String, Object?>>[
+        {'name':'Kunci Pas Set', 'category':'Peralatan Tangan', 'brand':'Tekiro', 'model':'8-24 mm', 'quantity':1, 'unit':'set', 'location':'Lemari perkakas A', 'condition':'good', 'status':'available', 'notes':'Contoh alat tangan untuk pekerjaan umum.'},
+        {'name':'Kunci Ring Set', 'category':'Peralatan Tangan', 'brand':'Tekiro', 'model':'6-24 mm', 'quantity':1, 'unit':'set', 'location':'Lemari perkakas A', 'condition':'good', 'status':'in_use', 'notes':'Contoh alat yang sedang dipakai mekanik.'},
+        {'name':'Obeng Plus dan Minus', 'category':'Peralatan Tangan', 'brand':'Multipro', 'model':'Set 6 pcs', 'quantity':2, 'unit':'set', 'location':'Rak perkakas B', 'condition':'good', 'status':'available', 'notes':'Disimpan pada rak perkakas.'},
+        {'name':'Tang Kombinasi', 'category':'Peralatan Tangan', 'brand':'Tekiro', 'model':'8 inch', 'quantity':2, 'unit':'unit', 'location':'Rak perkakas B', 'condition':'fair', 'status':'available', 'notes':'Contoh kondisi cukup; pantau gagang dan rahang tang.'},
+        {'name':'Kunci Torsi', 'category':'Alat Ukur', 'brand':'Generic', 'model':'1/2 inch', 'quantity':1, 'unit':'unit', 'location':'Lemari alat ukur', 'condition':'good', 'status':'available', 'notes':'Simpan kembali pada kotak setelah digunakan.'},
+        {'name':'Kompresor Angin', 'category':'Mesin Bengkel', 'brand':'Lakoni', 'model':'Tabung 24 liter', 'quantity':1, 'unit':'unit', 'location':'Area kompresor', 'condition':'good', 'status':'in_use', 'notes':'Contoh aset mesin bengkel.'},
+        {'name':'Dongkrak Motor', 'category':'Peralatan Servis', 'brand':'Universal', 'model':'Standar hidrolik', 'quantity':1, 'unit':'unit', 'location':'Area servis 1', 'condition':'good', 'status':'available', 'notes':'Periksa kestabilan sebelum digunakan.'},
+        {'name':'Standar paddock', 'category':'Peralatan Servis', 'brand':'Universal', 'model':'Belakang', 'quantity':2, 'unit':'unit', 'location':'Area servis 2', 'condition':'fair', 'status':'available', 'notes':'Contoh inventaris dengan jumlah lebih dari satu.'},
+        {'name':'Battery Charger', 'category':'Peralatan Listrik', 'brand':'Motobatt', 'model':'12V', 'quantity':1, 'unit':'unit', 'location':'Meja kelistrikan', 'condition':'good', 'status':'available', 'notes':'Kabel dan konektor disimpan bersama unit.'},
+        {'name':'Multimeter Digital', 'category':'Alat Ukur', 'brand':'Sanwa', 'model':'Digital', 'quantity':1, 'unit':'unit', 'location':'Lemari alat ukur', 'condition':'good', 'status':'available', 'notes':'Contoh alat ukur kelistrikan.'},
+        {'name':'Kunci Roda', 'category':'Peralatan Tangan', 'brand':'Universal', 'model':'Silang', 'quantity':2, 'unit':'unit', 'location':'Rak perkakas C', 'condition':'damaged', 'status':'repair', 'notes':'Contoh kondisi rusak dan status menunggu perbaikan.'},
+        {'name':'Kotak P3K', 'category':'Keselamatan Kerja', 'brand':'Umum', 'model':'Kotak dinding', 'quantity':1, 'unit':'unit', 'location':'Dinding dekat kasir', 'condition':'good', 'status':'available', 'notes':'Contoh perlengkapan keselamatan bengkel.'},
+      ];
+
+      var inserted = 0;
+      for (final example in examples) {
+        final code = await _nextCode(txn);
+        final id = await txn.insert('assets', {
+          'asset_code': code,
+          'name': example['name'],
+          'category': example['category'],
+          'brand': example['brand'],
+          'model': example['model'],
+          'quantity': example['quantity'],
+          'unit': example['unit'],
+          'acquired_at': date(12),
+          'acquisition_cost': 0,
+          'residual_value': 0,
+          'useful_life_months': 0,
+          'location': example['location'],
+          'condition_status': example['condition'],
+          'usage_status': example['status'],
+          'notes': example['notes'],
+          'is_active': 1,
+          'is_sample': 1,
+          'created_at': now.toIso8601String(),
+          'updated_at': now.toIso8601String(),
+        });
+        await txn.insert('asset_events', {
+          'asset_id': id,
+          'event_type': 'created',
+          'new_value': code,
+          'notes': 'DATA CONTOH - nilai perolehan Rp0; bukan transaksi pembelian.',
+          'created_at': now.toIso8601String(),
+        });
+        if (example['condition'] != 'good') {
+          await txn.insert('asset_events', {
+            'asset_id': id,
+            'event_type': 'condition_status',
+            'old_value': 'good',
+            'new_value': example['condition'],
+            'notes': 'Contoh riwayat kondisi untuk demonstrasi.',
+            'created_at': now.toIso8601String(),
+          });
+        }
+        if (example['status'] == 'repair') {
+          await txn.insert('asset_maintenance', {
+            'asset_id': id,
+            'maintenance_type': 'Pemeriksaan / perbaikan',
+            'service_date': now.toIso8601String(),
+            'cost': 0,
+            'next_service_date': date(-1),
+            'notes': 'Contoh jadwal tindak lanjut. Biaya Rp0 karena ini data demonstrasi.',
+            'created_at': now.toIso8601String(),
+          });
+        }
+        inserted++;
+      }
+
+      // Example maintenance history for equipment that is in regular use.
+      final compressorRows = await txn.query('assets', columns: ['id'],
+        where: 'is_sample = 1 AND name = ?', whereArgs: ['Kompresor Angin'], limit: 1);
+      if (compressorRows.isNotEmpty) {
+        await txn.insert('asset_maintenance', {
+          'asset_id': compressorRows.first['id'],
+          'maintenance_type': 'Pembuangan air tabung dan pemeriksaan selang',
+          'service_date': date(1),
+          'cost': 0,
+          'next_service_date': date(-1),
+          'notes': 'Contoh riwayat perawatan berkala; biaya demonstrasi Rp0.',
+          'created_at': now.toIso8601String(),
+        });
+      }
+      return inserted;
+    });
+  }
+
+  Future<int> deleteSampleData() async {
+    AuthSession.instance.requireAdmin('Hanya Admin yang dapat menghapus data contoh.');
+    final db = await _db;
+    return db.transaction((txn) async {
+      final rows = await txn.query('assets', columns: ['id'], where: 'is_sample = 1');
+      if (rows.isEmpty) return 0;
+      final ids = rows.map((row) => (row['id'] as num).toInt()).toList();
+      final placeholders = List.filled(ids.length, '?').join(',');
+      await txn.delete('asset_maintenance', where: 'asset_id IN ($placeholders)', whereArgs: ids);
+      await txn.delete('asset_events', where: 'asset_id IN ($placeholders)', whereArgs: ids);
+      await txn.delete('assets', where: 'is_sample = 1');
+      return ids.length;
+    });
+  }
+
   Future<int> getAccumulatedDepreciation({DateTime? asOf}) async {
     AuthSession.instance.requireCashierOrAdmin('Neraca hanya dapat diakses Admin dan Kasir.');
     final db = await _db;
