@@ -737,6 +737,7 @@ class AppDatabase {
           ON DELETE SET NULL
       )
     ''');
+    batch.execute('CREATE INDEX idx_sale_items_variant ON sale_items(variant_id)');
 
     // Riwayat pergerakan stok.
     batch.execute('''
