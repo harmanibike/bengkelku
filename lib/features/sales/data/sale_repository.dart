@@ -726,7 +726,6 @@ class SaleRepository {
           });
         }
 
-        final variantId = (movement['variant_id'] as num?)?.toInt();
         final ownerTable = variantId == null ? 'products' : 'product_variants';
         final ownerRows = await txn.query(
           ownerTable,
