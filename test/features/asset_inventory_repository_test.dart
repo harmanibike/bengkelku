@@ -91,7 +91,7 @@ void main() {
       unit: sample['unit'].toString(),
       acquisitionCost: 2400000,
       residualValue: 0,
-      usefulLifeMonths: 48,
+      usefulLifeMonths: 0,
       brand: sample['brand']?.toString(),
       model: sample['model']?.toString(),
       serialNumber: sample['serial_number']?.toString(),
