@@ -177,7 +177,9 @@ class AssetInventoryRepository {
     int cashPaidNow = 0,
   }) async {
     AuthSession.instance.requireAdmin('Hanya Admin yang dapat mencatat perawatan.');
-    if (cost < 0 || cashPaidNow < 0 || cashPaidNow > cost) throw ArgumentError('Biaya perawatan tidak valid.');
+    if (cost < 0 || cashPaidNow < 0 || (cashPaidNow != 0 && cashPaidNow != cost)) {
+      throw ArgumentError('Pembayaran perawatan harus Rp0 (belum dibayar) atau lunas. Pembayaran sebagian belum didukung karena belum ada pencatatan utang perawatan.');
+    }
     final db = await _db;
     return db.transaction((txn) async {
       final now = DateTime.now().toIso8601String();
