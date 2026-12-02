@@ -178,7 +178,7 @@ class AssetInventoryRepository {
         await txn.insert('cash_transactions', {
           'transaction_type': 'expense', 'category': 'Perawatan Aset',
           'description': 'Perawatan inventaris #$assetId - $maintenanceType',
-          'amount': cashPaidNow, 'reference_type': 'asset_maintenance',
+          'amount': cashPaidNow, 'reference_type': 'manual_cash',
           'reference_id': id, 'payment_method': 'cash',
           'transaction_date': now, 'created_at': now,
         });
@@ -213,6 +213,28 @@ class AssetInventoryRepository {
         'notes': reason, 'created_at': now,
       });
     });
+  }
+
+  Future<int> getAccumulatedDepreciation({DateTime? asOf}) async {
+    AuthSession.instance.requireCashierOrAdmin('Neraca hanya dapat diakses Admin dan Kasir.');
+    final db = await _db;
+    final rows = await db.query('assets', columns: [
+      'acquisition_cost', 'residual_value', 'useful_life_months', 'acquired_at',
+    ], where: "usage_status != 'disposed'");
+    final date = asOf ?? DateTime.now();
+    var total = 0;
+    for (final row in rows) {
+      final cost = (row['acquisition_cost'] as num?)?.toInt() ?? 0;
+      final residual = (row['residual_value'] as num?)?.toInt() ?? 0;
+      final life = (row['useful_life_months'] as num?)?.toInt() ?? 0;
+      final acquired = DateTime.tryParse(row['acquired_at']?.toString() ?? '');
+      if (life <= 0 || acquired == null || !date.isAfter(acquired)) continue;
+      var elapsedMonths = (date.year - acquired.year) * 12 + date.month - acquired.month;
+      if (date.day < acquired.day) elapsedMonths--;
+      final months = elapsedMonths.clamp(0, life);
+      total += (((cost - residual) / life) * months).floor();
+    }
+    return total;
   }
 
   Future<int> getNetBookValue({DateTime? asOf}) async {
