@@ -239,37 +239,42 @@ class SaleReturnRepository {
         });
 
         if (productId == null) continue;
-        final productRows = await txn.query(
-          'products',
-          columns: ['id', 'stock', 'track_stock'],
-          where: 'id = ?',
-          whereArgs: [productId],
+        final variantId = (saleItem['variant_id'] as num?)?.toInt();
+        final ownerTable = variantId == null ? 'products' : 'product_variants';
+        final ownerId = variantId ?? productId;
+        final ownerRows = await txn.query(
+          ownerTable,
+          columns: ['id', 'stock', 'track_stock', if (variantId != null) 'product_id'],
+          where: variantId == null ? 'id = ?' : 'id = ? AND product_id = ?',
+          whereArgs: variantId == null ? [ownerId] : [ownerId, productId],
           limit: 1,
         );
-        if (productRows.isEmpty) {
-          throw StateError('Produk untuk ${saleItem['product_name']} tidak ditemukan; retur dihentikan agar stok tidak salah.');
+        if (ownerRows.isEmpty) {
+          throw StateError('Produk/varian untuk ${saleItem['product_name']} tidak ditemukan; retur dihentikan agar stok tidak salah.');
         }
-        final product = productRows.first;
+        final product = ownerRows.first;
         final originalStockMovements = await txn.query(
           'stock_movements',
           columns: ['id'],
-          where: "reference_type = 'sale' AND reference_id = ? AND product_id = ? AND movement_type = 'out'",
-          whereArgs: [saleId, productId],
+          where: "reference_type = 'sale' AND reference_id = ? AND product_id = ? AND ${variantId == null ? 'variant_id IS NULL' : 'variant_id = ?'} AND movement_type = 'out'",
+          whereArgs: variantId == null ? [saleId, productId] : [saleId, productId, variantId],
           limit: 1,
         );
         // Gunakan jejak saat transaksi dibuat, bukan pengaturan stok produk saat ini.
         // Ini tetap mengembalikan stok jika pelacakan stok produk diubah setelah penjualan.
         if (originalStockMovements.isEmpty) continue;
 
-        await ProductPackageAllocationRepository.restoreReturnAllocations(
-          txn,
-          productId: productId,
-          saleItemId: saleItemId,
-          returnItemId: returnItemId,
-          saleReturnId: returnId,
-          quantity: quantity,
-          createdAt: now.toIso8601String(),
-        );
+        if (variantId == null) {
+          await ProductPackageAllocationRepository.restoreReturnAllocations(
+            txn,
+            productId: productId,
+            saleItemId: saleItemId,
+            returnItemId: returnItemId,
+            saleReturnId: returnId,
+            quantity: quantity,
+            createdAt: now.toIso8601String(),
+          );
+        }
 
         final originalAllocations = await txn.query(
           'sale_batch_allocations',
@@ -323,6 +328,7 @@ class SaleReturnRepository {
         } else {
           await txn.insert('inventory_cost_batches', {
             'product_id': productId,
+            'variant_id': variantId,
             'batch_code': 'RETURN-$returnId-$saleItemId',
             'quantity_received': quantity,
             'quantity_remaining': quantity,
@@ -332,14 +338,15 @@ class SaleReturnRepository {
           });
         }
 
-        final before = product['stock'] as int? ?? 0;
+        final before = (product['stock'] as num?)?.toInt() ?? 0;
         final after = before + quantity;
-        await txn.update('products', {
+        await txn.update(ownerTable, {
           'stock': after,
           'updated_at': now.toIso8601String(),
-        }, where: 'id = ?', whereArgs: [productId]);
+        }, where: 'id = ?', whereArgs: [ownerId]);
         await txn.insert('stock_movements', {
           'product_id': productId,
+          'variant_id': variantId,
           'movement_type': 'in',
           'quantity': quantity,
           'stock_before': before,
