@@ -128,14 +128,29 @@ class AssetInventoryRepository {
       if (oldRows.isEmpty) throw StateError('Inventaris tidak ditemukan.');
       final old = oldRows.first;
       final now = DateTime.now().toIso8601String();
+      final wasSample = (old['is_sample'] as num? ?? 0) == 1;
+      final becomesReal = wasSample && acquisitionCost > 0;
       await txn.update('assets', {
         'name': name.trim(), 'category': category.trim(), 'quantity': quantity, 'unit': unit.trim(),
         'acquisition_cost': acquisitionCost, 'residual_value': residualValue,
         'useful_life_months': usefulLifeMonths, 'brand': brand, 'model': model,
         'serial_number': serialNumber, 'location': location,
         'condition_status': conditionStatus, 'usage_status': usageStatus,
-        'notes': notes, 'updated_at': now,
+        'notes': notes, 'is_sample': becomesReal ? 0 : (wasSample ? 1 : 0),
+        'updated_at': now,
       }, where: 'id = ?', whereArgs: [id]);
+      if ((old['acquisition_cost'] as num? ?? 0).toInt() != acquisitionCost) {
+        await txn.insert('asset_events', {
+          'asset_id': id,
+          'event_type': becomesReal ? 'converted_to_real' : 'acquisition_cost',
+          'old_value': old['acquisition_cost']?.toString() ?? '0',
+          'new_value': acquisitionCost.toString(),
+          'notes': becomesReal
+              ? 'Data contoh dikonversi menjadi inventaris asli; identitas dan riwayat aset dipertahankan.'
+              : 'Nilai perolehan inventaris diperbarui.',
+          'created_at': now,
+        });
+      }
       for (final key in ['location', 'condition_status', 'usage_status']) {
         if ((old[key]?.toString() ?? '') != ({'location': location, 'condition_status': conditionStatus, 'usage_status': usageStatus}[key] ?? '')) {
           await txn.insert('asset_events', {
