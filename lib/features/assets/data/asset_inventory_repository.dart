@@ -236,7 +236,7 @@ class AssetInventoryRepository {
         final months = elapsedMonths.clamp(0, life);
         depreciation = (((cost - residual) / life) * months).floor();
       }
-      total += (cost - depreciation).clamp(residual, cost);
+      total += (cost - depreciation).clamp(residual, cost).toInt();
     }
     return total;
   }
