@@ -121,7 +121,8 @@ class ProductPackageAllocationRepository {
         p.package_tracking_enabled, p.package_size
       FROM sale_items si
       JOIN products p ON p.id = si.product_id
-      WHERE si.sale_id = ? AND p.package_tracking_enabled = 1
+      WHERE si.sale_id = ? AND si.variant_id IS NULL
+        AND p.package_tracking_enabled = 1
         AND NOT EXISTS (
           SELECT 1 FROM product_package_allocations pa
           WHERE pa.sale_item_id = si.id
