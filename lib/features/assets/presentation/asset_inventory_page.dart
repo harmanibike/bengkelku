@@ -221,6 +221,43 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
     for (final c in [type, cost, paid, nextDate, notes]) { c.dispose(); }
   }
 
+  Future<void> _manageExamples() async {
+    final count = await _repository.getSampleCount();
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Contoh Inventaris Bengkel'),
+        content: Text(
+          count > 0
+              ? 'Sudah ada $count data contoh. Anda dapat memuat contoh jika belum ada, atau menghapus seluruh data contoh. Inventaris asli tidak akan terhapus.'
+              : 'Muat 12 contoh inventaris bengkel lengkap dengan harga perolehan Rp0, kondisi, lokasi, status, dan sebagian riwayat perawatan?',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
+          if (count > 0)
+            TextButton(onPressed: () => Navigator.pop(dialogContext, 'delete'), child: const Text('Hapus contoh')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, 'load'), child: Text(count > 0 ? 'Muat jika belum ada' : 'Muat 12 contoh')),
+        ],
+      ),
+    );
+    if (action == null) return;
+    try {
+      final changed = action == 'load'
+          ? await _repository.seedExampleData()
+          : await _repository.deleteSampleData();
+      _reload();
+      if (mounted) {
+        final message = action == 'load'
+            ? (changed == 0 ? 'Data contoh sudah pernah dimuat.' : '$changed contoh inventaris berhasil ditambahkan.')
+            : '$changed data contoh dihapus. Inventaris asli tetap aman.';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengelola contoh inventaris: $e')));
+    }
+  }
+
   Future<void> _archive(Map<String, Object?> asset) async {
     final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Arsipkan inventaris?'),
@@ -242,6 +279,8 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
       appBar: AppBar(
         title: const Text('Inventaris'),
         actions: [
+          if (AuthSession.instance.isAdmin)
+            IconButton(tooltip: 'Contoh inventaris', onPressed: _manageExamples, icon: const Icon(Icons.science_outlined)),
           if (AuthSession.instance.isAdmin)
             IconButton(tooltip: 'Tambah inventaris', onPressed: _addAsset, icon: const Icon(Icons.add)),
         ],
@@ -272,7 +311,11 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
                 final active = (item['is_active'] as num? ?? 1) == 1;
                 return Card(child: ListTile(
                   leading: const CircleAvatar(child: Icon(Icons.home_repair_service_outlined)),
-                  title: Text(item['name']?.toString() ?? '-', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  title: Row(children: [
+                    Expanded(child: Text(item['name']?.toString() ?? '-', style: const TextStyle(fontWeight: FontWeight.w600))),
+                    if ((item['is_sample'] as num? ?? 0) == 1)
+                      const Chip(label: Text('CONTOH', style: TextStyle(fontSize: 10)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                  ]),
                   subtitle: Text('${item['asset_code']} • ${item['category']}\n${item['quantity']} ${item['unit']} • ${_money(item['acquisition_cost'])}\nLokasi: ${item['location'] ?? '-'}'),
                   isThreeLine: true,
                   trailing: PopupMenuButton<String>(
