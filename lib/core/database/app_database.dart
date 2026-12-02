@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 57;
+  static const int currentVersion = 58;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -125,6 +125,7 @@ class AppDatabase {
         profile_photo_path TEXT,
         pin_hash TEXT NOT NULL,
         is_active INTEGER NOT NULL DEFAULT 1,
+        is_sample INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT
       )
@@ -1250,6 +1251,21 @@ class AppDatabase {
         )
       ''');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_asset_maintenance_asset ON asset_maintenance(asset_id, service_date DESC, id DESC)');
+    }
+
+    // Penanda data contoh inventaris agar contoh dapat dibersihkan tanpa menyentuh data usaha.
+    if (oldVersion < 58) {
+      final assetTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='assets'",
+      );
+      if (assetTable.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(assets)');
+        if (!columns.any((column) => column['name'] == 'is_sample')) {
+          await db.execute(
+            'ALTER TABLE assets ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+      }
     }
 
     // Pelacakan kemasan per produk. Migrasi aditif; saldo lama tidak dikonversi otomatis.
