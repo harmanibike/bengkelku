@@ -129,6 +129,10 @@ void main() {
           'looseQuantity': 0,
         },
       },
+      sellingPrices: {
+        purchaseItems[0]['id'] as int: 350,
+        purchaseItems[1]['id'] as int: 350,
+      },
     );
 
     final product = (await db.query(
@@ -138,6 +142,7 @@ void main() {
       limit: 1,
     )).single;
     expect(product['stock'], 298);
+    expect(product['selling_price'], 350);
 
     final batches = await db.query(
       'inventory_cost_batches',
