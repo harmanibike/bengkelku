@@ -126,7 +126,8 @@ class _BalanceSheetPageState extends State<BalanceSheetPage> {
               _line('Piutang pelanggan', d['receivable'], indent: true),
               _line('Persediaan (nilai HPP)', d['inventory'], indent: true),
               _line('Aset lancar lainnya', d['other_assets'], indent: true),
-              _line('Aset tetap setelah penyusutan', d['fixed_assets'], indent: true),
+              _line('Aset tetap saldo awal (neto)', d['opening_fixed_assets'], indent: true),
+              _line('Inventaris terdaftar (nilai buku)', d['registered_asset_book_value'], indent: true),
               const Divider(), _line('TOTAL ASET', d['total_assets'], bold: true),
             ]),
             _section('KEWAJIBAN', [
