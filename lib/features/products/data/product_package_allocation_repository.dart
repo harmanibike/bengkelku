@@ -111,7 +111,6 @@ class ProductPackageAllocationRepository {
         'reference_type': 'sale_cancel', 'reference_id': saleId, 'created_at': createdAt,
       });
     }
-  }
 
     // Penjualan yang dibuat sebelum pelacakan kemasan aktif tidak memiliki
     // product_package_allocations. Saat dibatalkan, stok dasarnya tetap harus
@@ -160,6 +159,7 @@ class ProductPackageAllocationRepository {
         remaining -= restored;
       }
     }
+  }
 
   static Future<bool> restoreReturnAllocations(Transaction txn, {
     required int productId, required int saleItemId, required int returnItemId,
