@@ -168,8 +168,57 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
           )),
         ],
       ))),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup'))],
+      actions: [
+        if (AuthSession.instance.isAdmin)
+          TextButton(onPressed: () { Navigator.pop(context); _addMaintenance(id); }, child: const Text('Catat perawatan')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
+      ],
     ));
+  }
+
+  Future<void> _addMaintenance(int assetId) async {
+    final type = TextEditingController(text: 'Servis rutin');
+    final cost = TextEditingController();
+    final paid = TextEditingController();
+    final nextDate = TextEditingController();
+    final notes = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    final saved = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Catat Perawatan'),
+      content: SizedBox(width: 420, child: Form(
+        key: formKey,
+        child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextFormField(controller: type, decoration: const InputDecoration(labelText: 'Jenis perawatan'), validator: (v) => v == null || v.trim().isEmpty ? 'Wajib diisi' : null),
+          TextFormField(controller: cost, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Total biaya', prefixText: 'Rp ')),
+          TextFormField(controller: paid, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Dibayar dari kas sekarang', prefixText: 'Rp ')),
+          TextFormField(controller: nextDate, decoration: const InputDecoration(labelText: 'Jadwal perawatan berikutnya (YYYY-MM-DD)')),
+          TextFormField(controller: notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Catatan')),
+        ])),
+      )),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+        FilledButton(onPressed: () {
+          if (formKey.currentState?.validate() ?? false) Navigator.pop(context, true);
+        }, child: const Text('Simpan')),
+      ],
+    ));
+    if (saved == true) {
+      try {
+        await _repository.addMaintenance(
+          assetId: assetId,
+          maintenanceType: type.text.trim(),
+          serviceDate: DateTime.now(),
+          cost: parseCurrencyInput(cost.text),
+          cashPaidNow: parseCurrencyInput(paid.text),
+          nextServiceDate: nextDate.text.trim().isEmpty ? null : DateTime.tryParse(nextDate.text.trim()),
+          notes: notes.text.trim(),
+        );
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Riwayat perawatan disimpan.')));
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal menyimpan perawatan: $e')));
+      }
+    }
+    for (final c in [type, cost, paid, nextDate, notes]) { c.dispose(); }
   }
 
   Future<void> _archive(Map<String, Object?> asset) async {
