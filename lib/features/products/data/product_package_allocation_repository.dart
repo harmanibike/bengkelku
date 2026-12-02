@@ -113,6 +113,53 @@ class ProductPackageAllocationRepository {
     }
   }
 
+    // Penjualan yang dibuat sebelum pelacakan kemasan aktif tidak memiliki
+    // product_package_allocations. Saat dibatalkan, stok dasarnya tetap harus
+    // dikembalikan ke ledger sebagai barang lepas agar kedua saldo tetap sama.
+    final legacyItems = await txn.rawQuery('''
+      SELECT si.id AS sale_item_id, si.product_id, si.quantity,
+        p.package_tracking_enabled, p.package_size
+      FROM sale_items si
+      JOIN products p ON p.id = si.product_id
+      WHERE si.sale_id = ? AND p.package_tracking_enabled = 1
+        AND NOT EXISTS (
+          SELECT 1 FROM product_package_allocations pa
+          WHERE pa.sale_item_id = si.id
+        )
+      ORDER BY si.id ASC
+    ''', [saleId]);
+    for (final item in legacyItems) {
+      final productId = (item['product_id'] as num?)?.toInt();
+      final packageSize = (item['package_size'] as num?)?.toInt() ?? 0;
+      var remaining = (item['quantity'] as num?)?.toInt() ?? 0;
+      if (productId == null || packageSize <= 0 || remaining <= 0) {
+        throw StateError('Data penjualan lama tidak valid untuk pemulihan ledger kemasan.');
+      }
+      while (remaining > 0) {
+        final restored = remaining < packageSize ? remaining : packageSize;
+        final containerId = await txn.insert('product_package_containers', {
+          'product_id': productId,
+          'package_size': packageSize,
+          'quantity_remaining': restored,
+          'status': 'open',
+          'opened_at': createdAt,
+          'created_at': createdAt,
+          'updated_at': createdAt,
+        });
+        await txn.insert('product_package_events', {
+          'product_id': productId,
+          'container_id': containerId,
+          'event_type': 'legacy_sale_cancel_restore',
+          'quantity': restored,
+          'reference_type': 'sale_cancel',
+          'reference_id': saleId,
+          'notes': 'Pemulihan stok dari penjualan sebelum pelacakan kemasan diaktifkan; asal wadah tidak tersedia.',
+          'created_at': createdAt,
+        });
+        remaining -= restored;
+      }
+    }
+
   static Future<bool> restoreReturnAllocations(Transaction txn, {
     required int productId, required int saleItemId, required int returnItemId,
     required int saleReturnId, required int quantity, required String createdAt,
