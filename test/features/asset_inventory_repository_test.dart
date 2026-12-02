@@ -75,6 +75,46 @@ void main() {
     expect(await db.query('asset_events', where: 'asset_id IN (SELECT id FROM assets WHERE is_sample = 1)'), isEmpty);
   });
 
+  test('editing sample acquisition value converts it to a real asset and protects it from sample cleanup', () async {
+    final repository = AssetInventoryRepository();
+    final db = await AppDatabase.instance.database;
+    expect(await repository.seedExampleData(), 12);
+    final sample = (await db.query('assets',
+      where: "is_sample = 1 AND name = ?", whereArgs: ['Kompresor Angin'])).single;
+    final id = (sample['id'] as num).toInt();
+
+    await repository.updateAsset(
+      id: id,
+      name: sample['name'].toString(),
+      category: sample['category'].toString(),
+      quantity: (sample['quantity'] as num).toInt(),
+      unit: sample['unit'].toString(),
+      acquisitionCost: 2400000,
+      residualValue: 0,
+      usefulLifeMonths: 48,
+      brand: sample['brand']?.toString(),
+      model: sample['model']?.toString(),
+      serialNumber: sample['serial_number']?.toString(),
+      location: sample['location']?.toString(),
+      conditionStatus: sample['condition_status'].toString(),
+      usageStatus: sample['usage_status'].toString(),
+      notes: sample['notes']?.toString(),
+    );
+
+    final converted = (await db.query('assets', where: 'id = ?', whereArgs: [id])).single;
+    expect(converted['is_sample'], 0);
+    expect(converted['acquisition_cost'], 2400000);
+    expect(await repository.getSampleCount(), 11);
+    expect(await repository.getNetBookValue(), 2400000);
+    expect(await db.query('asset_events',
+      where: "asset_id = ? AND event_type = 'converted_to_real'", whereArgs: [id]), hasLength(1));
+    expect(await db.query('cash_transactions',
+      where: "reference_type = 'asset_acquisition' AND reference_id = ?", whereArgs: [id]), isEmpty);
+
+    expect(await repository.deleteSampleData(), 11);
+    expect(await db.query('assets', where: 'id = ?', whereArgs: [id]), hasLength(1));
+  });
+
   test('creates asset, records full cash acquisition, and calculates straight-line book value', () async {
     final repository = AssetInventoryRepository();
     final db = await AppDatabase.instance.database;
