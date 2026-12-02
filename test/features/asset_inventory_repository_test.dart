@@ -40,6 +40,41 @@ void main() {
     }
   });
 
+  test('loads complete zero-cost sample inventory without affecting cash or balance sheet and removes only samples', () async {
+    final repository = AssetInventoryRepository();
+    final db = await AppDatabase.instance.database;
+    final realId = await repository.createAsset(
+      name: 'Inventaris Asli Bengkel',
+      category: 'Peralatan Bengkel',
+      quantity: 1,
+      unit: 'unit',
+      acquisitionCost: 0,
+      notes: 'Data asli, bukan contoh.',
+    );
+
+    final inserted = await repository.seedExampleData();
+    expect(inserted, 12);
+    expect(await repository.seedExampleData(), 0);
+    expect(await repository.getSampleCount(), 12);
+
+    final samples = await db.query('assets', where: 'is_sample = 1');
+    expect(samples, hasLength(12));
+    expect(samples.every((row) => row['acquisition_cost'] == 0), isTrue);
+    expect(samples.every((row) => row['residual_value'] == 0), isTrue);
+    expect(samples.every((row) => row['useful_life_months'] == 0), isTrue);
+    expect(await db.query('asset_events', where: 'notes LIKE ?', whereArgs: ['%DATA CONTOH%']), hasLength(12));
+    expect(await db.query('asset_maintenance', where: 'asset_id IN (SELECT id FROM assets WHERE is_sample = 1)'), isNotEmpty);
+    expect(await db.query('cash_transactions', where: "reference_type = 'asset_acquisition'"), isEmpty);
+    expect(await repository.getNetBookValue(), 0);
+    expect(await repository.getAccumulatedDepreciation(), 0);
+
+    final removed = await repository.deleteSampleData();
+    expect(removed, 12);
+    expect(await repository.getSampleCount(), 0);
+    expect(await db.query('assets', where: 'id = ?', whereArgs: [realId]), hasLength(1));
+    expect(await db.query('asset_events', where: 'asset_id IN (SELECT id FROM assets WHERE is_sample = 1)'), isEmpty);
+  });
+
   test('creates asset, records full cash acquisition, and calculates straight-line book value', () async {
     final repository = AssetInventoryRepository();
     final db = await AppDatabase.instance.database;
