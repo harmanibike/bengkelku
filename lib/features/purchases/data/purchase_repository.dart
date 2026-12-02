@@ -25,9 +25,11 @@ class PurchaseRepository {
     return db.rawQuery('''
       SELECT pi.*,
         CASE WHEN pi.variant_id IS NULL THEN p.package_tracking_enabled ELSE 0 END AS package_tracking_enabled,
-        p.package_unit_name, p.package_size, p.base_unit_name
+        p.package_unit_name, p.package_size, p.base_unit_name, p.unit AS product_unit,
+        CASE WHEN pi.variant_id IS NULL THEN p.selling_price ELSE v.selling_price END AS current_selling_price
       FROM purchase_items pi
       LEFT JOIN products p ON p.id = pi.product_id
+      LEFT JOIN product_variants v ON v.id = pi.variant_id AND v.product_id = pi.product_id
       WHERE pi.purchase_id = ?
       ORDER BY pi.id ASC
     ''', [purchaseId]);
@@ -225,6 +227,7 @@ class PurchaseRepository {
     required int purchaseId,
     required Map<int, int> receivedQuantities,
     Map<int, Map<String, int>>? packageBreakdowns,
+    Map<int, int>? sellingPrices,
     DateTime? receivedAt,
   }) async {
     AuthSession.instance.requireAdmin('Penerimaan pembelian hanya dapat dilakukan Admin.');
@@ -266,6 +269,12 @@ class PurchaseRepository {
           .difference(receivedQuantities.keys.toSet());
       if (extraBreakdownIds.isNotEmpty) {
         throw ArgumentError('Rincian kemasan hanya boleh diberikan untuk barang yang diterima.');
+      }
+      final extraSellingPriceIds = (sellingPrices?.keys.toSet() ?? <int>{})
+          .difference(receivedQuantities.keys.toSet());
+      if (extraSellingPriceIds.isNotEmpty ||
+          (sellingPrices?.values.any((price) => price < 0) ?? false)) {
+        throw ArgumentError('Harga jual hanya boleh diisi dengan nilai nol atau lebih untuk barang yang diterima.');
       }
       final timestamp = (receivedAt ?? DateTime.now()).toIso8601String();
       final settingRows = await txn.query('app_settings',
@@ -315,6 +324,12 @@ class PurchaseRepository {
           owner = variants.first;
           table = 'product_variants';
           ownerId = variantId;
+        }
+        if (sellingPrices?.containsKey(entry.key) == true) {
+          await txn.update(table, {
+            'selling_price': sellingPrices![entry.key],
+            'updated_at': timestamp,
+          }, where: 'id = ?', whereArgs: [ownerId]);
         }
         if ((owner['track_stock'] as num?)?.toInt() != 1) continue;
         final before = (owner['stock'] as num?)?.toInt() ?? 0;
