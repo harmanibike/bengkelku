@@ -152,7 +152,7 @@ class _BalanceSheetPageState extends State<BalanceSheetPage> {
                 Expanded(child: Text(balanced ? 'Neraca seimbang.' : 'Neraca belum seimbang. Periksa saldo awal dan transaksi yang belum dicatat.', style: TextStyle(color: balanced ? Colors.green : Colors.deepOrange, fontWeight: FontWeight.w600))),
               ]),
             ]))),
-            const Padding(padding: EdgeInsets.all(8), child: Text('Catatan: kas dan bank dihitung dari buku kas; stok menggunakan nilai HPP batch dan harga pokok cadangan; piutang dan utang dihitung dari saldo transaksi aktif. Saldo awal hanya untuk nilai sebelum Bike POS digunakan. Laba berjalan memakai data laba-rugi yang tercatat.', style: TextStyle(fontSize: 11, color: Colors.grey))),
+            const Padding(padding: EdgeInsets.all(8), child: Text('Catatan: kas dan bank dihitung dari buku kas; stok menggunakan nilai HPP batch dan harga pokok cadangan; piutang dan utang dihitung dari saldo transaksi aktif. Saldo awal hanya untuk nilai sebelum Bike POS digunakan. Aset yang sudah didaftarkan di menu Inventaris otomatis masuk ke nilai buku aset tetap, jadi jangan masukkan aset yang sama lagi ke saldo awal aset tetap. Laba berjalan memakai data laba-rugi yang tercatat.', style: TextStyle(fontSize: 11, color: Colors.grey))),
           ]));
         },
       ),
