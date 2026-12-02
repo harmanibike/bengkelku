@@ -133,6 +133,104 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
     for (final c in [name, brand, model, serial, category, quantity, unit, cost, residual, life, location, notes, paid]) { c.dispose(); }
   }
 
+  Future<void> _editAsset(Map<String, Object?> asset) async {
+    final id = (asset['id'] as num).toInt();
+    final formKey = GlobalKey<FormState>();
+    final name = TextEditingController(text: asset['name']?.toString() ?? '');
+    final brand = TextEditingController(text: asset['brand']?.toString() ?? '');
+    final model = TextEditingController(text: asset['model']?.toString() ?? '');
+    final serial = TextEditingController(text: asset['serial_number']?.toString() ?? '');
+    final category = TextEditingController(text: asset['category']?.toString() ?? 'Lainnya');
+    final quantity = TextEditingController(text: asset['quantity']?.toString() ?? '1');
+    final unit = TextEditingController(text: asset['unit']?.toString() ?? 'unit');
+    final cost = TextEditingController(text: asset['acquisition_cost']?.toString() ?? '0');
+    final residual = TextEditingController(text: asset['residual_value']?.toString() ?? '0');
+    final life = TextEditingController(text: asset['useful_life_months']?.toString() ?? '0');
+    final location = TextEditingController(text: asset['location']?.toString() ?? '');
+    final notes = TextEditingController(text: asset['notes']?.toString() ?? '');
+    var condition = asset['condition_status']?.toString() ?? 'good';
+    var status = asset['usage_status']?.toString() ?? 'available';
+    final wasSample = (asset['is_sample'] as num? ?? 0) == 1;
+    final saved = await showDialog<bool>(context: context, builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: const Text('Edit Inventaris'),
+        content: SizedBox(width: 460, child: SingleChildScrollView(child: Form(
+          key: formKey,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (wasSample)
+              const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('Data ini masih contoh. Isi harga perolehan sebenarnya di atas Rp0 untuk mengubahnya menjadi inventaris asli.', style: TextStyle(color: Colors.blueGrey, fontSize: 12))),
+            TextFormField(controller: name, decoration: const InputDecoration(labelText: 'Nama alat / aset *'), validator: (v) => v == null || v.trim().isEmpty ? 'Wajib diisi' : null),
+            TextFormField(controller: category, decoration: const InputDecoration(labelText: 'Kategori')),
+            Row(children: [
+              Expanded(child: TextFormField(controller: quantity, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Jumlah'), validator: (v) => (int.tryParse(v ?? '') ?? 0) < 1 ? 'Minimal 1' : null)),
+              const SizedBox(width: 8),
+              Expanded(child: TextFormField(controller: unit, decoration: const InputDecoration(labelText: 'Satuan'))),
+            ]),
+            TextFormField(controller: brand, decoration: const InputDecoration(labelText: 'Merek')),
+            TextFormField(controller: model, decoration: const InputDecoration(labelText: 'Tipe / model')),
+            TextFormField(controller: serial, decoration: const InputDecoration(labelText: 'Nomor seri')),
+            TextFormField(controller: cost, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Harga perolehan total *', prefixText: 'Rp '), validator: (v) => parseCurrencyInput(v) < 0 ? 'Nominal tidak valid' : null),
+            TextFormField(controller: residual, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Nilai sisa', prefixText: 'Rp ')),
+            TextFormField(controller: life, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Umur manfaat (bulan, 0 = tanpa penyusutan)')),
+            TextFormField(controller: location, decoration: const InputDecoration(labelText: 'Lokasi penyimpanan')),
+            DropdownButtonFormField<String>(
+              initialValue: condition,
+              decoration: const InputDecoration(labelText: 'Kondisi'),
+              items: const [
+                DropdownMenuItem(value: 'good', child: Text('Baik')),
+                DropdownMenuItem(value: 'fair', child: Text('Cukup')),
+                DropdownMenuItem(value: 'damaged', child: Text('Rusak')),
+              ],
+              onChanged: (v) => setDialogState(() => condition = v ?? 'good'),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: status,
+              decoration: const InputDecoration(labelText: 'Status penggunaan'),
+              items: const [
+                DropdownMenuItem(value: 'available', child: Text('Tersedia')),
+                DropdownMenuItem(value: 'in_use', child: Text('Digunakan')),
+                DropdownMenuItem(value: 'repair', child: Text('Dalam perbaikan')),
+                DropdownMenuItem(value: 'disposed', child: Text('Dihentikan / dilepas')),
+              ],
+              onChanged: (v) => setDialogState(() => status = v ?? 'available'),
+            ),
+            TextFormField(controller: notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Catatan')),
+          ]),
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Batal')),
+          FilledButton(onPressed: () {
+            if (formKey.currentState?.validate() ?? false) Navigator.pop(dialogContext, true);
+          }, child: const Text('Simpan perubahan')),
+        ],
+      ),
+    ));
+    if (saved == true) {
+      try {
+        await _repository.updateAsset(
+          id: id, name: name.text, category: category.text,
+          quantity: int.tryParse(quantity.text) ?? 1, unit: unit.text,
+          acquisitionCost: parseCurrencyInput(cost.text),
+          residualValue: parseCurrencyInput(residual.text),
+          usefulLifeMonths: int.tryParse(life.text) ?? 0,
+          brand: brand.text, model: model.text, serialNumber: serial.text,
+          location: location.text, conditionStatus: condition, usageStatus: status,
+          notes: notes.text,
+        );
+        _reload();
+        if (mounted) {
+          final converted = wasSample && parseCurrencyInput(cost.text) > 0;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+            converted ? 'Data contoh berhasil dikonversi menjadi inventaris asli.' : 'Inventaris berhasil diperbarui.',
+          )));
+        }
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengubah inventaris: $e')));
+      }
+    }
+    for (final c in [name, brand, model, serial, category, quantity, unit, cost, residual, life, location, notes]) { c.dispose(); }
+  }
+
   Future<void> _showDetails(Map<String, Object?> asset) async {
     final id = (asset['id'] as num).toInt();
     final maintenance = await _repository.getMaintenance(id);
@@ -321,10 +419,13 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
                   trailing: PopupMenuButton<String>(
                     onSelected: (value) {
                       if (value == 'detail') _showDetails(item);
+                      if (value == 'edit') _editAsset(item);
                       if (value == 'archive') _archive(item);
                     },
                     itemBuilder: (_) => [
                       const PopupMenuItem(value: 'detail', child: Text('Detail & riwayat')),
+                      if (active && AuthSession.instance.isAdmin)
+                        const PopupMenuItem(value: 'edit', child: Text('Edit inventaris')),
                       if (active && AuthSession.instance.isAdmin)
                         const PopupMenuItem(value: 'archive', child: Text('Arsipkan')),
                     ],
