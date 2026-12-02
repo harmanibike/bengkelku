@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 55;
+  static const int currentVersion = 56;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -722,6 +722,7 @@ class AppDatabase {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         sale_id INTEGER NOT NULL,
         product_id INTEGER,
+        variant_id INTEGER,
         product_name TEXT NOT NULL,
         quantity INTEGER NOT NULL DEFAULT 1,
         unit_price INTEGER NOT NULL DEFAULT 0,
@@ -2389,6 +2390,22 @@ class AppDatabase {
             await db.execute('ALTER TABLE stock_opname_items ADD COLUMN ${entry.key} ${entry.value}');
           }
         }
+      }
+    }
+
+    // Simpan identitas varian pada item penjualan agar stok dan HPP tidak
+    // tercampur dengan produk induk. Migrasi tetap aditif untuk data lama.
+    if (oldVersion < 56) {
+      final tables = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='sale_items'",
+      )).map((row) => row['name']?.toString()).toSet();
+      if (tables.contains('sale_items')) {
+        final columns = await db.rawQuery('PRAGMA table_info(sale_items)');
+        final names = columns.map((column) => column['name']).toSet();
+        if (!names.contains('variant_id')) {
+          await db.execute('ALTER TABLE sale_items ADD COLUMN variant_id INTEGER');
+        }
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_variant ON sale_items(variant_id)');
       }
     }
 
