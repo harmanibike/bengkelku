@@ -291,8 +291,10 @@ class _CashierPageState extends State<CashierPage> {
                           _cart.clear();
                           _cartExpanded = true;
                           for (final item in items) {
-                            final id = (item['product_id'] as num).toInt();
-                            _cart[id] = Map<String, Object?>.from(item);
+                            final productId = (item['product_id'] as num).toInt();
+                            final variantId = (item['variant_id'] as num?)?.toInt();
+                            final cartKey = variantId == null ? productId : -variantId;
+                            _cart[cartKey] = Map<String, Object?>.from(item);
                           }
                           _buyerNameForHold.text = row['buyer_name']?.toString() ?? '';
                         });
