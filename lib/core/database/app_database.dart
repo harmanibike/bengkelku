@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 56;
+  static const int currentVersion = 57;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -1067,6 +1067,64 @@ class AppDatabase {
     ''');
     batch.execute('CREATE INDEX idx_service_inspection_order ON service_inspection_items(service_order_id, id)');
 
+
+    // Inventaris aset bengkel; terpisah dari stok barang dagangan.
+    batch.execute('''
+      CREATE TABLE assets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Peralatan Bengkel',
+        brand TEXT,
+        model TEXT,
+        serial_number TEXT,
+        quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0),
+        unit TEXT NOT NULL DEFAULT 'unit',
+        acquired_at TEXT,
+        acquisition_cost INTEGER NOT NULL DEFAULT 0 CHECK(acquisition_cost >= 0),
+        residual_value INTEGER NOT NULL DEFAULT 0 CHECK(residual_value >= 0),
+        useful_life_months INTEGER NOT NULL DEFAULT 0 CHECK(useful_life_months >= 0),
+        depreciation_method TEXT NOT NULL DEFAULT 'straight_line',
+        location TEXT,
+        condition_status TEXT NOT NULL DEFAULT 'good',
+        usage_status TEXT NOT NULL DEFAULT 'available',
+        photo_path TEXT,
+        notes TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_assets_status ON assets(is_active, category, usage_status, name)');
+    batch.execute('CREATE INDEX idx_assets_code ON assets(asset_code)');
+    batch.execute('''
+      CREATE TABLE asset_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        old_value TEXT,
+        new_value TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_asset_events_asset ON asset_events(asset_id, created_at DESC, id DESC)');
+    batch.execute('''
+      CREATE TABLE asset_maintenance (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id INTEGER NOT NULL,
+        maintenance_type TEXT NOT NULL DEFAULT 'service',
+        service_date TEXT NOT NULL,
+        cost INTEGER NOT NULL DEFAULT 0 CHECK(cost >= 0),
+        next_service_date TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_asset_maintenance_asset ON asset_maintenance(asset_id, service_date DESC, id DESC)');
+
     await batch.commit(noResult: true);
     await db.execute('''
       CREATE TABLE business_story_history (
@@ -1133,6 +1191,66 @@ class AppDatabase {
     int oldVersion,
     int newVersion,
   ) async {
+
+
+    // Inventaris aset bengkel. Migrasi aditif; transaksi dan stok dagangan tidak disentuh.
+    if (oldVersion < 57) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS assets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'Peralatan Bengkel',
+          brand TEXT,
+          model TEXT,
+          serial_number TEXT,
+          quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0),
+          unit TEXT NOT NULL DEFAULT 'unit',
+          acquired_at TEXT,
+          acquisition_cost INTEGER NOT NULL DEFAULT 0 CHECK(acquisition_cost >= 0),
+          residual_value INTEGER NOT NULL DEFAULT 0 CHECK(residual_value >= 0),
+          useful_life_months INTEGER NOT NULL DEFAULT 0 CHECK(useful_life_months >= 0),
+          depreciation_method TEXT NOT NULL DEFAULT 'straight_line',
+          location TEXT,
+          condition_status TEXT NOT NULL DEFAULT 'good',
+          usage_status TEXT NOT NULL DEFAULT 'available',
+          photo_path TEXT,
+          notes TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(is_active, category, usage_status, name)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_assets_code ON assets(asset_code)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS asset_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_id INTEGER NOT NULL,
+          event_type TEXT NOT NULL,
+          old_value TEXT,
+          new_value TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_asset_events_asset ON asset_events(asset_id, created_at DESC, id DESC)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS asset_maintenance (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_id INTEGER NOT NULL,
+          maintenance_type TEXT NOT NULL DEFAULT 'service',
+          service_date TEXT NOT NULL,
+          cost INTEGER NOT NULL DEFAULT 0 CHECK(cost >= 0),
+          next_service_date TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_asset_maintenance_asset ON asset_maintenance(asset_id, service_date DESC, id DESC)');
+    }
 
     // Pelacakan kemasan per produk. Migrasi aditif; saldo lama tidak dikonversi otomatis.
     if (oldVersion < 49) {
