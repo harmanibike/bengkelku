@@ -502,6 +502,43 @@ void main() {
   });
 
 
+  test('cancelling a sale created before package activation restores loose package ledger', () async {
+    final productId = await createProduct(stock: 792);
+    final db = await AppDatabase.instance.database;
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-LEGACY-CANCEL',
+      'quantity_received': 792,
+      'quantity_remaining': 792,
+      'unit_cost': 2000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+    final saleId = await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 10, 'unit_price': 5000}],
+      paid: 50000,
+    );
+
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 5,
+      openedPackageQuantity: 62,
+      confirmPhysicalCount: true,
+    );
+    await SaleRepository().cancelSale(id: saleId, reason: 'Uji pembatalan penjualan lama');
+
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(summary['physical_quantity'], 792);
+    expect(summary['is_reconciled'], isTrue);
+    expect(summary['opened_package_quantity'], 72);
+    expect(await db.query('product_package_events',
+      where: "product_id = ? AND event_type = 'legacy_sale_cancel_restore'",
+      whereArgs: [productId]), hasLength(1));
+  });
+
+
   test('deleting an unpaid dummy sale restores and removes package allocations', () async {
     final productId = await createProduct(stock: 144);
     final packageRepository = ProductPackageStockRepository();
