@@ -25,7 +25,7 @@ class PurchaseReturnRepository {
     AuthSession.instance.requireAdmin('Fitur ini hanya dapat diakses Admin.');
     final db = await _db;
     return db.rawQuery('''
-      SELECT pi.id AS purchase_item_id, pi.product_id, pi.product_name,
+      SELECT pi.id AS purchase_item_id, pi.product_id, pi.variant_id, pi.product_name,
         pi.quantity AS purchased_quantity, pi.quantity_received AS received_quantity, pi.unit_cost,
         COALESCE(pr.package_tracking_enabled, 0) AS package_tracking_enabled,
         COALESCE(pr.package_size, 0) AS package_size,
