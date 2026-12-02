@@ -107,7 +107,11 @@ class _PurchasesPageState extends State<PurchasesPage> {
     String paymentMethod = 'Tunai';
     String? errorText;
 
-    Future<void> choosePurchaseProduct(Map<String, Object?> product, void Function(void Function()) updateDialog) async {
+    Future<void> choosePurchaseProduct(
+      Map<String, Object?> product,
+      void Function(void Function()) updateDialog, {
+      int? preferredVariantId,
+    }) async {
       final selectedId = product['id'] as int;
       final nextVariants = await _products.getProductVariants(selectedId);
       if (!mounted) return;
@@ -116,8 +120,11 @@ class _PurchasesPageState extends State<PurchasesPage> {
         purchaseQuantityMode = 'base';
         qty.text = '1';
         variants = nextVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
-        variantId = variants.isEmpty ? null : variants.first['id'] as int;
-        final selectedVariant = variants.isEmpty ? null : variants.first;
+        final preferred = variants.where((item) => item['id'] == preferredVariantId).toList();
+        variantId = preferred.isNotEmpty
+            ? preferred.first['id'] as int
+            : (variants.isEmpty ? null : variants.first['id'] as int);
+        final selectedVariant = variants.where((item) => item['id'] == variantId).firstOrNull;
         cost.text = formatCurrencyInput(selectedVariant?['purchase_price'] ?? product['purchase_price'] ?? 0);
       });
     }
@@ -223,11 +230,39 @@ class _PurchasesPageState extends State<PurchasesPage> {
                               ),
                             );
                             if (scannedCode == null || !context.mounted) return;
-                            final matched = products.where((product) =>
-                              (product['barcode']?.toString().trim() ?? '') == scannedCode
-                            ).toList();
-                            if (matched.isNotEmpty) {
-                              await choosePurchaseProduct(matched.first, setDialogState);
+                            Map<String, Object?>? matchedProduct;
+                            int? matchedVariantId;
+
+                            // Cocokkan barcode produk induk terlebih dahulu.
+                            for (final product in products) {
+                              if ((product['barcode']?.toString().trim() ?? '') == scannedCode) {
+                                matchedProduct = product;
+                                break;
+                              }
+                            }
+
+                            // Jika bukan barcode induk, cari barcode pada varian aktif.
+                            if (matchedProduct == null) {
+                              for (final product in products) {
+                                final productVariants = await _products.getProductVariants(product['id'] as int);
+                                final matches = productVariants.where((variant) =>
+                                  (variant['is_active'] as int? ?? 1) == 1 &&
+                                  (variant['barcode']?.toString().trim() ?? '') == scannedCode
+                                );
+                                if (matches.isNotEmpty) {
+                                  matchedProduct = product;
+                                  matchedVariantId = matches.first['id'] as int;
+                                  break;
+                                }
+                              }
+                            }
+
+                            if (matchedProduct != null) {
+                              await choosePurchaseProduct(
+                                matchedProduct,
+                                setDialogState,
+                                preferredVariantId: matchedVariantId,
+                              );
                               productSearch.text = scannedCode;
                             } else {
                               setDialogState(() => productSearch.text = scannedCode);
