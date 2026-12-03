@@ -146,7 +146,7 @@ void main() {
 
     expect(
       Sqflite.firstIntValue(await upgradedDb.rawQuery('PRAGMA user_version')),
-      58,
+       59,
     );
     expect(
       (await upgradedDb.query('products', where: 'id = ?', whereArgs: [7]))
