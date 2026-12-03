@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 58;
+  static const int currentVersion = 59;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -901,6 +901,38 @@ class AppDatabase {
       )
     ''');
 
+
+    // Bahan habis pakai bengkel: stok terpisah dari spare part dan inventaris aset.
+    batch.execute('''
+      CREATE TABLE workshop_consumables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        unit TEXT NOT NULL DEFAULT 'pcs',
+        stock INTEGER NOT NULL DEFAULT 0 CHECK(stock >= 0),
+        minimum_stock INTEGER NOT NULL DEFAULT 0 CHECK(minimum_stock >= 0),
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_workshop_consumables_active ON workshop_consumables(is_active, name)');
+    batch.execute('''
+      CREATE TABLE workshop_consumable_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        consumable_id INTEGER NOT NULL,
+        event_type TEXT NOT NULL CHECK(event_type IN ('purchase', 'usage')),
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        stock_before INTEGER NOT NULL,
+        stock_after INTEGER NOT NULL,
+        purchase_cost INTEGER NOT NULL DEFAULT 0 CHECK(purchase_cost >= 0),
+        payment_method TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (consumable_id) REFERENCES workshop_consumables(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_workshop_consumable_events_item ON workshop_consumable_events(consumable_id, created_at DESC, id DESC)');
+
     // Saldo deposit pelanggan: kewajiban kepada pelanggan, bukan omzet.
     batch.execute('''
       CREATE TABLE customer_wallet_ledger (
@@ -1251,6 +1283,41 @@ class AppDatabase {
         )
       ''');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_asset_maintenance_asset ON asset_maintenance(asset_id, service_date DESC, id DESC)');
+    }
+
+
+    // Bahan habis pakai bengkel. Pembelian dibukukan sebagai biaya operasional;
+    // pemakaian hanya mengurangi stok dan tidak membuat biaya service baru.
+    if (oldVersion < 59) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS workshop_consumables (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          unit TEXT NOT NULL DEFAULT 'pcs',
+          stock INTEGER NOT NULL DEFAULT 0 CHECK(stock >= 0),
+          minimum_stock INTEGER NOT NULL DEFAULT 0 CHECK(minimum_stock >= 0),
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_workshop_consumables_active ON workshop_consumables(is_active, name)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS workshop_consumable_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          consumable_id INTEGER NOT NULL,
+          event_type TEXT NOT NULL CHECK(event_type IN ('purchase', 'usage')),
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          stock_before INTEGER NOT NULL,
+          stock_after INTEGER NOT NULL,
+          purchase_cost INTEGER NOT NULL DEFAULT 0 CHECK(purchase_cost >= 0),
+          payment_method TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (consumable_id) REFERENCES workshop_consumables(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_workshop_consumable_events_item ON workshop_consumable_events(consumable_id, created_at DESC, id DESC)');
     }
 
     // Penanda data contoh inventaris agar contoh dapat dibersihkan tanpa menyentuh data usaha.
