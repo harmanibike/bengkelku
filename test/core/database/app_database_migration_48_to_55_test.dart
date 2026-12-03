@@ -33,7 +33,7 @@ void main() {
     }
   });
 
-  test('upgrades a v48 database to v58 without changing existing transactions',
+  test('upgrades a v48 database to v59 without changing existing transactions',
       () async {
     final legacyPath = '${testDirectory.path}/bengkelku_pos.db';
     final legacyDb = await databaseFactory.openDatabase(
