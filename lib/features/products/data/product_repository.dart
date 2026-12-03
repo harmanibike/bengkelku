@@ -184,13 +184,17 @@ class ProductRepository {
     return db.transaction((txn) async {
       final existing = await txn.query(
         'products',
-        columns: ['stock', 'track_stock', 'name'],
+        columns: ['stock', 'track_stock', 'name', 'package_tracking_enabled'],
         where: 'id = ?',
         whereArgs: [id],
         limit: 1,
       );
       if (existing.isEmpty) throw StateError('Produk tidak ditemukan.');
       final currentStock = existing.first['stock'] as int? ?? 0;
+      if (!trackStock &&
+          (existing.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+        throw StateError('Pelacakan stok tidak dapat dinonaktifkan selama pelacakan kemasan produk masih aktif.');
+      }
       if (!trackStock && currentStock > 0) {
         throw StateError(
           'Stok produk masih $currentStock. Kosongkan stok melalui penyesuaian stok sebelum menonaktifkan pemantauan stok.',
@@ -234,6 +238,8 @@ class ProductRepository {
     required int quantity,
     required bool isStockIn,
     String? notes,
+    int? sealedPackageCount,
+    int? looseQuantity,
   }) async {
     AuthSession.instance.requireAdmin('Pengelolaan stok dan produk hanya dapat diakses Admin.');
     if (quantity <= 0) {
@@ -243,7 +249,7 @@ class ProductRepository {
     await db.transaction((txn) async {
       final rows = await txn.query(
         'products',
-        columns: ['stock', 'track_stock', 'name', 'purchase_price'],
+        columns: ['stock', 'track_stock', 'name', 'purchase_price', 'package_tracking_enabled'],
         where: 'id = ? AND is_active = 1',
         whereArgs: [productId],
         limit: 1,
@@ -254,7 +260,27 @@ class ProductRepository {
       if ((rows.first['track_stock'] as int? ?? 1) != 1) {
         throw StateError('Pelacakan stok produk ini sedang dinonaktifkan.');
       }
+      final packageTracked = (rows.first['package_tracking_enabled'] as num?)?.toInt() == 1;
       final before = rows.first['stock'] as int? ?? 0;
+      final packageRows = packageTracked
+          ? await txn.query('products', columns: ['package_size', 'package_unit_name', 'base_unit_name'],
+              where: 'id = ?', whereArgs: [productId], limit: 1)
+          : const <Map<String, Object?>>[];
+      final packageSize = packageTracked ? (packageRows.first['package_size'] as num?)?.toInt() ?? 0 : 0;
+      if (packageTracked && packageSize <= 0) {
+        throw StateError('Ukuran kemasan tidak valid. Perbaiki konfigurasi kemasan sebelum penyesuaian.');
+      }
+      final adjustedQuantity = packageTracked && isStockIn
+          ? ((sealedPackageCount ?? -1) * packageSize + (looseQuantity ?? -1))
+          : quantity;
+      if (packageTracked && isStockIn) {
+        if ((sealedPackageCount ?? -1) < 0 ||
+            (looseQuantity ?? -1) < 0 ||
+                        adjustedQuantity <= 0 ||
+            adjustedQuantity != quantity) {
+          throw ArgumentError('Jumlah masuk harus sama dengan (kemasan utuh × isi per kemasan) + barang lepas; barang lepas harus kurang dari satu kemasan.');
+        }
+      }
       final after = isStockIn ? before + quantity : before - quantity;
       if (after < 0) {
         throw StateError('Stok tidak mencukupi. Stok saat ini: $before.');
@@ -262,6 +288,41 @@ class ProductRepository {
       final now = DateTime.now().toIso8601String();
       if (isStockIn) {
         final unitCost = rows.first['purchase_price'] as int? ?? 0;
+        if (packageTracked) {
+          final nowForContainers = DateTime.now().toIso8601String();
+          for (var index = 0; index < (sealedPackageCount ?? 0); index++) {
+            final containerId = await txn.insert('product_package_containers', {
+              'product_id': productId, 'package_size': packageSize,
+              'quantity_remaining': packageSize, 'status': 'sealed',
+              'created_at': nowForContainers, 'updated_at': nowForContainers,
+            });
+            await txn.insert('product_package_events', {
+              'product_id': productId, 'container_id': containerId,
+              'event_type': 'manual_adjustment_in_sealed', 'quantity': packageSize,
+              'stock_before': before, 'stock_after': after,
+              'reference_type': 'manual_adjustment', 'reference_id': productId,
+              'notes': _nullable(notes), 'created_at': nowForContainers,
+            });
+          }
+          var looseRemaining = looseQuantity ?? 0;
+          while (looseRemaining > 0) {
+            final quantityInContainer = looseRemaining < packageSize ? looseRemaining : packageSize;
+            final containerId = await txn.insert('product_package_containers', {
+              'product_id': productId, 'package_size': packageSize,
+              'quantity_remaining': quantityInContainer, 'status': 'open',
+              'opened_at': nowForContainers, 'created_at': nowForContainers,
+              'updated_at': nowForContainers,
+            });
+            await txn.insert('product_package_events', {
+              'product_id': productId, 'container_id': containerId,
+              'event_type': 'manual_adjustment_in_loose', 'quantity': quantityInContainer,
+              'stock_before': before, 'stock_after': after,
+              'reference_type': 'manual_adjustment', 'reference_id': productId,
+              'notes': _nullable(notes), 'created_at': nowForContainers,
+            });
+            looseRemaining -= quantityInContainer;
+          }
+        }
         await txn.insert('inventory_cost_batches', {
           'product_id': productId,
           'batch_code': 'ADJ-$productId-${DateTime.now().microsecondsSinceEpoch}',
@@ -272,6 +333,58 @@ class ProductRepository {
           'notes': 'Penambahan stok manual',
         });
       } else {
+        if (packageTracked) {
+          final ledger = await txn.rawQuery(
+            'SELECT COALESCE(SUM(quantity_remaining),0) AS total FROM product_package_containers WHERE product_id=?',
+            [productId],
+          );
+          final physical = (ledger.first['total'] as num?)?.toInt() ?? 0;
+          if (physical != before) {
+            throw StateError('Stok kemasan tidak sinkron ($physical/$before). Rekonsiliasi dahulu sebelum stok keluar.');
+          }
+          var remainingPhysical = quantity;
+          final containers = await txn.query('product_package_containers',
+            where: "product_id=? AND status IN ('open','sealed') AND quantity_remaining>0",
+            whereArgs: [productId],
+            orderBy: "CASE status WHEN 'open' THEN 0 ELSE 1 END, id ASC");
+          for (final container in containers) {
+            if (remainingPhysical <= 0) break;
+            final available = (container['quantity_remaining'] as num?)?.toInt() ?? 0;
+            final take = available < remainingPhysical ? available : remainingPhysical;
+            if (take <= 0) continue;
+            final isSealed = container['status'] == 'sealed';
+            final remainingInContainer = available - take;
+            final nowForContainer = DateTime.now().toIso8601String();
+            await txn.update('product_package_containers', {
+              'status': remainingInContainer == 0 ? 'empty' : 'open',
+              'quantity_remaining': remainingInContainer,
+              if (isSealed) 'opened_at': nowForContainer,
+              'updated_at': nowForContainer,
+            }, where: 'id=?', whereArgs: [container['id']]);
+            if (isSealed) {
+              await txn.insert('product_package_events', {
+                'product_id': productId, 'container_id': container['id'],
+                'event_type': 'manual_adjustment_package_opened',
+                'quantity': available, 'stock_before': before,
+                'stock_after': before, 'reference_type': 'manual_adjustment',
+                'reference_id': productId, 'notes': 'Kemasan dibuka saat stok keluar manual.',
+                'created_at': nowForContainer,
+              });
+            }
+            await txn.insert('product_package_events', {
+              'product_id': productId, 'container_id': container['id'],
+              'event_type': 'manual_adjustment_out', 'quantity': take,
+              'stock_before': before - (quantity - remainingPhysical),
+              'stock_after': before - (quantity - remainingPhysical) - take,
+              'reference_type': 'manual_adjustment', 'reference_id': productId,
+              'notes': _nullable(notes), 'created_at': nowForContainer,
+            });
+            remainingPhysical -= take;
+          }
+          if (remainingPhysical > 0) {
+            throw StateError('Jumlah fisik kemasan tidak mencukupi untuk stok keluar.');
+          }
+        }
         var remaining = quantity;
         final batches = await txn.query(
           'inventory_cost_batches',
@@ -291,6 +404,16 @@ class ProductRepository {
         }
         if (remaining > 0) {
           throw StateError('Saldo batch biaya tidak cukup untuk mengurangi stok. Kekurangan: $remaining.');
+        }
+      }
+      if (packageTracked) {
+        final ledger = await txn.rawQuery(
+          'SELECT COALESCE(SUM(quantity_remaining),0) AS total FROM product_package_containers WHERE product_id=?',
+          [productId],
+        );
+        final physical = (ledger.first['total'] as num?)?.toInt() ?? 0;
+        if (physical != after) {
+          throw StateError('Penyesuaian dibatalkan karena saldo wadah $physical tidak sama dengan stok akhir $after.');
         }
       }
       await txn.update('products', {
@@ -347,8 +470,13 @@ class ProductRepository {
     }
     final db = await _db;
     return db.transaction((txn) async {
-      final parent = await txn.query('products', columns: ['name'], where: 'id = ? AND is_active = 1', whereArgs: [productId], limit: 1);
+      final parent = await txn.query('products',
+        columns: ['name', 'package_tracking_enabled'],
+        where: 'id = ? AND is_active = 1', whereArgs: [productId], limit: 1);
       if (parent.isEmpty) throw StateError('Produk induk tidak ditemukan atau nonaktif.');
+      if ((parent.first['package_tracking_enabled'] as num?)?.toInt() == 1) {
+        throw StateError('Varian stok tidak dapat ditambahkan selama pelacakan kemasan aktif. Nonaktifkan pelacakan kemasan melalui prosedur rekonsiliasi terlebih dahulu.');
+      }
       await _ensureVariantIdentifiersAvailable(txn, sku: _nullable(sku), barcode: _nullable(barcode));
       final id = await txn.insert('product_variants', {
         'product_id': productId,
@@ -545,6 +673,32 @@ class ProductRepository {
       LEFT JOIN product_variants v ON v.id = sm.variant_id
       ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
       ORDER BY sm.created_at DESC, sm.id DESC
+      LIMIT 300
+    ''', args);
+  }
+
+  /// Riwayat wadah kemasan terpisah agar kuantitasnya tidak menggandakan
+  /// pergerakan stok satuan dasar pada audit stok umum.
+  Future<List<Map<String, Object?>>> getPackageEvents({String keyword = ''}) async {
+    AuthSession.instance.requireCashierOrAdmin('Riwayat kemasan hanya dapat diakses Admin dan Kasir.');
+    final db = await _db;
+    final term = keyword.trim();
+    final where = <String>[];
+    final args = <Object?>[];
+    if (term.isNotEmpty) {
+      where.add('(p.name LIKE ? OR p.sku LIKE ? OR pe.event_type LIKE ? OR pe.notes LIKE ? OR pe.reference_type LIKE ?)');
+      final pattern = '%$term%';
+      args.addAll([pattern, pattern, pattern, pattern, pattern]);
+    }
+    return db.rawQuery('''
+      SELECT pe.*, p.name AS product_name, p.sku AS product_sku,
+        CASE WHEN p.package_tracking_enabled=1 THEN COALESCE(p.base_unit_name,p.unit) ELSE p.unit END AS product_unit, c.package_size,
+        c.status AS current_container_status
+      FROM product_package_events pe
+      JOIN products p ON p.id = pe.product_id
+      LEFT JOIN product_package_containers c ON c.id = pe.container_id
+      ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
+      ORDER BY pe.created_at DESC, pe.id DESC
       LIMIT 300
     ''', args);
   }

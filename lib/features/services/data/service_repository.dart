@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/auth/auth_session.dart';
 import '../../../core/auth/activity_log_repository.dart';
+import 'service_part_package_allocation_repository.dart';
 
 class ServiceRepository {
   Future<Database> get _db => AppDatabase.instance.database;
@@ -281,6 +282,15 @@ class ServiceRepository {
             allocatedDirectPartsCost += take * unitCost;
             remaining -= take;
           }
+          await ServicePartPackageAllocationRepository.consumeForService(
+            txn,
+            productId: productId,
+            serviceOrderId: serviceOrderId,
+            serviceOrderItemId: serviceItemId,
+            quantity: quantity,
+            stockBefore: stockBefore,
+            createdAt: now.toIso8601String(),
+          );
           final stockAfter = stockBefore - quantity;
           await txn.update('products', {
             'stock': stockAfter,
@@ -672,7 +682,7 @@ class ServiceRepository {
       if (requestType == 'add') {
         final products = await txn.query(
           'products',
-          columns: ['id', 'name', 'is_active', 'selling_price', 'stock', 'track_stock'],
+          columns: ['id', 'name', 'is_active', 'selling_price', 'stock', 'track_stock', 'package_tracking_enabled'],
           where: 'id = ?',
           whereArgs: [productId],
           limit: 1,
@@ -881,6 +891,15 @@ class ServiceRepository {
               fifoCostDelta += take * unitCost;
               remaining -= take;
             }
+            await ServicePartPackageAllocationRepository.consumeForService(
+              txn,
+              productId: productId,
+              serviceOrderId: serviceId,
+              serviceOrderItemId: itemId,
+              quantity: quantity,
+              stockBefore: stockBefore,
+              createdAt: now,
+            );
             final stockAfter = stockBefore - quantity;
             await txn.update(
               'products',
@@ -931,6 +950,17 @@ class ServiceRepository {
               final quantity = item['quantity'] as int? ?? 0;
               if (allocated != quantity) {
                 throw StateError('Alokasi FIFO sparepart lama belum tercatat lengkap. Stok tidak diubah agar saldo tidak keliru; lakukan rekonsiliasi stok terlebih dahulu.');
+              }
+              final packageTracked = (products.first['package_tracking_enabled'] as num?)?.toInt() == 1;
+              if (packageTracked) {
+                final restored = await ServicePartPackageAllocationRepository.restoreForServiceItem(
+                  txn,
+                  serviceOrderItemId: itemId,
+                  expectedQuantity: quantity,
+                  createdAt: now,
+                  serviceOrderId: serviceId,
+                );
+                if (!restored) throw StateError('Alokasi wadah sparepart servis tidak ditemukan. Pemulihan dihentikan.');
               }
               for (final allocation in allocations) {
                 fifoCostDelta -= (allocation['quantity'] as int? ?? 0) *
@@ -1255,7 +1285,7 @@ class ServiceRepository {
           'service_order_items',
           where: "service_order_id = ? AND item_type = 'part' AND is_active = 1",
           whereArgs: [id],
-          orderBy: 'id ASC',
+          orderBy: 'id DESC',
         );
         for (final item in activeParts) {
           final productId = (item['product_id'] as num?)?.toInt();
@@ -1267,7 +1297,7 @@ class ServiceRepository {
           }
           final products = await txn.query(
             'products',
-            columns: ['id', 'stock', 'track_stock'],
+            columns: ['id', 'stock', 'track_stock', 'package_tracking_enabled'],
             where: 'id = ?',
             whereArgs: [productId],
             limit: 1,
@@ -1300,6 +1330,18 @@ class ServiceRepository {
             );
           }
 
+          final packageTracked = (products.first['package_tracking_enabled'] as num?)?.toInt() == 1;
+          if (packageTracked) {
+            final restored = await ServicePartPackageAllocationRepository.restoreForServiceItem(
+              txn,
+              serviceOrderItemId: (item['id'] as num).toInt(),
+              expectedQuantity: quantity,
+              createdAt: now,
+              serviceOrderId: id,
+              allowLaterSameOrderEvents: true,
+            );
+            if (!restored) throw StateError('Alokasi wadah sparepart servis tidak ditemukan. Pembatalan dihentikan.');
+          }
           for (final allocation in allocations) {
             final batchId = (allocation['batch_id'] as num?)?.toInt();
             final allocatedQuantity =
