@@ -54,8 +54,8 @@ void main() {
     );
     expect((await repository.getItems()).single['stock'], 3);
 
-    await repository.useStock(itemId: id, quantity: 1.0, notes: 'Pemakaian bengkel');
-    expect((await repository.getItems()).single['stock'], 2);
+    await repository.useStock(itemId: id, quantity: 0.25, notes: 'Pemakaian bertahap');
+    expect((await repository.getItems()).single['stock'], 2.75);
 
     final expenses = await db.query('cash_transactions',
       where: "reference_type = 'manual_cash' AND category = 'Bahan Habis Pakai'");
@@ -65,7 +65,7 @@ void main() {
 
     final events = await repository.getHistory(id);
     expect(events.map((row) => row['event_type']).toList(), ['usage', 'purchase']);
-    expect(events.first['stock_after'], 2);
+    expect(events.first['stock_after'], 2.75);
     expect(events.last['stock_after'], 3);
   });
 
