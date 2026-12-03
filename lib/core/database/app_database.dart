@@ -284,7 +284,7 @@ class AppDatabase {
         sale_id INTEGER NOT NULL,
         sale_item_id INTEGER NOT NULL,
         container_id INTEGER NOT NULL,
-        quantity REAL NOT NULL CHECK(quantity > 0),
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
         returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK(returned_quantity >= 0 AND returned_quantity <= quantity),
         opened_by_sale INTEGER NOT NULL DEFAULT 0 CHECK(opened_by_sale IN (0, 1)),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
