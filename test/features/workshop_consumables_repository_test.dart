@@ -47,14 +47,14 @@ void main() {
 
     await repository.purchaseStock(
       itemId: id,
-      quantity: 3,
+      quantity: 3.0,
       totalCost: 60000,
       paymentMethod: 'cash',
       notes: 'Pembelian awal',
     );
     expect((await repository.getItems()).single['stock'], 3);
 
-    await repository.useStock(itemId: id, quantity: 1, notes: 'Pemakaian bengkel');
+    await repository.useStock(itemId: id, quantity: 1.0, notes: 'Pemakaian bengkel');
     expect((await repository.getItems()).single['stock'], 2);
 
     final expenses = await db.query('cash_transactions',
