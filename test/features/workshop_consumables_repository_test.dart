@@ -75,7 +75,7 @@ void main() {
     final id = await repository.createItem(name: 'Kompon Tambal Ban', unit: 'kaleng');
     await repository.purchaseStock(
       itemId: id,
-      quantity: 1,
+      quantity: 1.0,
       totalCost: 25000,
       paymentMethod: 'bank_transfer',
     );
