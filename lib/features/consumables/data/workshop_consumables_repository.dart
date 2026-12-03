@@ -71,7 +71,6 @@ class WorkshopConsumablesRepository {
         'description': 'Pembelian ${item['name']} ($quantity ${item['unit']})',
         'amount': totalCost,
         'reference_type': 'manual_cash',
-        'reference_id': eventId,
         'payment_method': paymentMethod,
         'transaction_date': now,
         'created_at': now,
