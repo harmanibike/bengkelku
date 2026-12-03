@@ -24,7 +24,7 @@ class WorkshopConsumablesRepository {
       orderBy: 'is_active DESC, name COLLATE NOCASE');
   }
 
-  Future<int> createItem({required String name, required String unit, int minimumStock = 0}) async {
+  Future<int> createItem({required String name, required String unit, double minimumStock = 0}) async {
     AuthSession.instance.requireAdmin('Hanya Admin yang dapat menambah bahan habis pakai.');
     if (name.trim().isEmpty || unit.trim().isEmpty || minimumStock < 0) {
       throw ArgumentError('Nama, satuan, dan stok minimum harus valid.');
@@ -39,7 +39,7 @@ class WorkshopConsumablesRepository {
 
   Future<void> purchaseStock({
     required int itemId,
-    required int quantity,
+    required double quantity,
     required int totalCost,
     required String paymentMethod,
     String? notes,
@@ -54,7 +54,7 @@ class WorkshopConsumablesRepository {
         where: 'id = ? AND is_active = 1', whereArgs: [itemId], limit: 1);
       if (rows.isEmpty) throw StateError('Bahan habis pakai tidak ditemukan atau sudah diarsipkan.');
       final item = rows.first;
-      final before = (item['stock'] as num).toInt();
+      final before = (item['stock'] as num).toDouble();
       final after = before + quantity;
       final now = DateTime.now().toIso8601String();
       final eventId = await txn.insert('workshop_consumable_events', {
@@ -79,7 +79,7 @@ class WorkshopConsumablesRepository {
     });
   }
 
-  Future<void> useStock({required int itemId, required int quantity, String? notes}) async {
+  Future<void> useStock({required int itemId, required double quantity, String? notes}) async {
     AuthSession.instance.requireAdmin('Hanya Admin yang dapat mencatat pemakaian bahan habis pakai.');
     if (quantity <= 0) throw ArgumentError('Jumlah pemakaian harus lebih dari nol.');
     final db = await _db;
