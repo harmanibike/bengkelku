@@ -88,7 +88,7 @@ class WorkshopConsumablesRepository {
         where: 'id = ? AND is_active = 1', whereArgs: [itemId], limit: 1);
       if (rows.isEmpty) throw StateError('Bahan habis pakai tidak ditemukan atau sudah diarsipkan.');
       final item = rows.first;
-      final before = (item['stock'] as num).toInt();
+      final before = (item['stock'] as num).toDouble();
       if (quantity > before) throw StateError('Stok tidak cukup. Stok tersedia: $before ${item['unit']}.');
       final after = before - quantity;
       final now = DateTime.now().toIso8601String();
