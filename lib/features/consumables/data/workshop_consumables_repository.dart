@@ -57,7 +57,7 @@ class WorkshopConsumablesRepository {
       final before = (item['stock'] as num).toDouble();
       final after = before + quantity;
       final now = DateTime.now().toIso8601String();
-      final eventId = await txn.insert('workshop_consumable_events', {
+      await txn.insert('workshop_consumable_events', {
         'consumable_id': itemId, 'event_type': 'purchase', 'quantity': quantity,
         'stock_before': before, 'stock_after': after, 'purchase_cost': totalCost,
         'payment_method': paymentMethod, 'notes': notes, 'created_at': now,
