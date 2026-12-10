@@ -74,9 +74,9 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
             TextFormField(controller: brand, decoration: const InputDecoration(labelText: 'Merek')),
             TextFormField(controller: model, decoration: const InputDecoration(labelText: 'Tipe / model')),
             TextFormField(controller: serial, decoration: const InputDecoration(labelText: 'Nomor seri')),
-            TextFormField(controller: cost, enabled: wasSample, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Harga perolehan total *', prefixText: 'Rp '), validator: (v) => parseCurrencyInput(v) < 0 ? 'Nominal tidak valid' : null),
-            TextFormField(controller: residual, enabled: wasSample, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Nilai sisa', prefixText: 'Rp ')),
-            TextFormField(controller: life, enabled: wasSample, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Umur manfaat (bulan, 0 = tanpa penyusutan)')),
+            TextFormField(controller: cost, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Harga perolehan total *', prefixText: 'Rp '), validator: (v) => parseCurrencyInput(v) < 0 ? 'Nominal tidak valid' : null),
+            TextFormField(controller: residual, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Nilai sisa', prefixText: 'Rp ')),
+            TextFormField(controller: life, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Umur manfaat (bulan, 0 = tanpa penyusutan)')),
             TextFormField(controller: location, decoration: const InputDecoration(labelText: 'Lokasi penyimpanan')),
             DropdownButtonFormField<String>(
               initialValue: condition,
