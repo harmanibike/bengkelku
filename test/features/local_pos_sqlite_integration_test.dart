@@ -3773,8 +3773,6 @@ void main() {
     expect(container['quantity_remaining'], 10);
   });
 
-
-
   test('variant purchase can be sold and partially returned without touching parent stock', () async {
     final db = await AppDatabase.instance.database;
     final supplierId = await db.insert('suppliers', {
