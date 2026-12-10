@@ -950,7 +950,7 @@ class _ProductListPageState extends State<ProductListPage> {
                       ),
                       Text(
                         editing
-                            ? 'Stok saat ini: ${variant?['stock'] ?? 0}. Stok varian dikelola terpisah dari produk induk.'
+                            ? 'Stok saat ini: ${variant['stock'] ?? 0}. Stok varian dikelola terpisah dari produk induk.'
                             : 'Stok awal 0. Stok bertambah melalui penerimaan pembelian dan dicatat melalui penjualan, retur, serta stok opname.',
                         style: const TextStyle(fontSize: 11, color: Colors.grey),
                       ),
