@@ -22,6 +22,33 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
   final TextEditingController _search = TextEditingController();
   List<Map<String, Object?>> _sales = [];
   bool _loading = true;
+  String _paymentFilter = '';
+  DateTime? _fromDate;
+  DateTime? _toDate;
+
+  String _filterDateLabel(DateTime? value) => value == null
+      ? 'Semua'
+      : '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}/${value.year}';
+
+  Future<void> _pickFilterDate({required bool start}) async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: (start ? _fromDate : _toDate) ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      if (start) {
+        _fromDate = selected;
+        if (_toDate != null && _toDate!.isBefore(selected)) _toDate = selected;
+      } else {
+        _toDate = selected;
+        if (_fromDate != null && _fromDate!.isAfter(selected)) _fromDate = selected;
+      }
+    });
+    await _loadSales();
+  }
 
   @override
   void initState() {
@@ -58,7 +85,12 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
   Future<void> _loadSales() async {
     setState(() => _loading = true);
     try {
-      final result = await _repository.getSales(keyword: _search.text);
+      final result = await _repository.getSales(
+        keyword: _search.text,
+        paymentStatus: _paymentFilter.isEmpty ? null : _paymentFilter,
+        fromDate: _fromDate,
+        toDate: _toDate,
+      );
       if (!mounted) return;
       setState(() {
         _sales = result;
@@ -451,6 +483,44 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DropdownButton<String>(
+                  value: _paymentFilter,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Semua pembayaran')),
+                    DropdownMenuItem(value: 'paid', child: Text('Lunas')),
+                    DropdownMenuItem(value: 'partial', child: Text('Sebagian')),
+                    DropdownMenuItem(value: 'unpaid', child: Text('Belum lunas')),
+                    DropdownMenuItem(value: 'cancelled', child: Text('Dibatalkan')),
+                  ],
+                  onChanged: (value) { setState(() => _paymentFilter = value ?? ''); _loadSales(); },
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _pickFilterDate(start: true),
+                  icon: const Icon(Icons.calendar_today, size: 14),
+                  label: Text('Dari ${_filterDateLabel(_fromDate)}'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _pickFilterDate(start: false),
+                  icon: const Icon(Icons.event, size: 14),
+                  label: Text('Sampai ${_filterDateLabel(_toDate)}'),
+                ),
+                if (_paymentFilter.isNotEmpty || _fromDate != null || _toDate != null)
+                  TextButton(
+                    onPressed: () { setState(() { _paymentFilter = ''; _fromDate = null; _toDate = null; }); _loadSales(); },
+                    child: const Text('Reset filter'),
+                  ),
+              ],
             ),
           ),
           Expanded(
