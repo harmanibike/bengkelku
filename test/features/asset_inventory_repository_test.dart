@@ -144,6 +144,46 @@ void main() {
     expect(await repository.getAccumulatedDepreciation(asOf: DateTime(2026, 1, 1)), 360000);
   });
 
+  test('prevents direct accounting value edits on a registered asset', () async {
+    final repository = AssetInventoryRepository();
+    final id = await repository.createAsset(
+      name: 'Mesin Kompresor',
+      category: 'Mesin Bengkel',
+      quantity: 1,
+      unit: 'unit',
+      acquisitionCost: 2000000,
+      residualValue: 200000,
+      usefulLifeMonths: 48,
+    );
+
+    Future<void> update({
+      int acquisitionCost = 2000000,
+      int residualValue = 200000,
+      int usefulLifeMonths = 48,
+    }) => repository.updateAsset(
+      id: id,
+      name: 'Mesin Kompresor',
+      category: 'Mesin Bengkel',
+      quantity: 1,
+      unit: 'unit',
+      acquisitionCost: acquisitionCost,
+      residualValue: residualValue,
+      usefulLifeMonths: usefulLifeMonths,
+      conditionStatus: 'good',
+      usageStatus: 'available',
+    );
+
+    await expectLater(update(acquisitionCost: 2500000), throwsA(isA<StateError>()));
+    await expectLater(update(residualValue: 250000), throwsA(isA<StateError>()));
+    await expectLater(update(usefulLifeMonths: 60), throwsA(isA<StateError>()));
+
+    final unchanged = (await repository.getAsset(id))!;
+    expect(unchanged['acquisition_cost'], 2000000);
+    expect(unchanged['residual_value'], 200000);
+    expect(unchanged['useful_life_months'], 48);
+    expect(await repository.getEvents(id), hasLength(1));
+  });
+
   test('archiving hides an asset from active list but does not erase its balance sheet value', () async {
     final repository = AssetInventoryRepository();
     final id = await repository.createAsset(
