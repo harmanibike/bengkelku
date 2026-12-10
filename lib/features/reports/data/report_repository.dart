@@ -339,9 +339,27 @@ class ReportRepository {
       LIMIT 50
     ''', [from, until, from, until]);
 
+    // Stok produk induk dan varian adalah dua pool terpisah.
+    // Keduanya harus masuk hitungan peringatan stok menipis.
     final lowStock = await db.rawQuery('''
-      SELECT COUNT(*) AS total FROM products
-      WHERE is_active = 1 AND track_stock = 1 AND stock <= minimum_stock
+      SELECT COUNT(*) AS total
+      FROM (
+        SELECT p.id AS item_id
+        FROM products p
+        WHERE p.is_active = 1
+          AND p.track_stock = 1
+          AND p.stock <= p.minimum_stock
+
+        UNION ALL
+
+        SELECT v.id AS item_id
+        FROM product_variants v
+        JOIN products p ON p.id = v.product_id
+        WHERE p.is_active = 1
+          AND v.is_active = 1
+          AND v.track_stock = 1
+          AND v.stock <= v.minimum_stock
+      )
     ''');
 
     final categories = await db.rawQuery('''
