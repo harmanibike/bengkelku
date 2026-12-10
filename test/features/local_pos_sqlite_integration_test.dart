@@ -3226,6 +3226,12 @@ void main() {
     expect((await db.query('stock_movements',
       where: "reference_type = 'purchase_return' AND reference_id = ?", whereArgs: [returnId])).single['variant_id'], variantId);
 
+    final audit = await ReportRepository().getSummary(
+      start: DateTime.now().subtract(const Duration(days: 1)),
+      end: DateTime.now().add(const Duration(days: 1)),
+    );
+    expect(audit['purchase_return_audit_issues'], isEmpty);
+
     await expectLater(
       returns.createReturn(
         purchaseId: purchaseId,
