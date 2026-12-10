@@ -127,11 +127,20 @@ class AssetInventoryRepository {
       final oldRows = await txn.query('assets', where: 'id = ?', whereArgs: [id], limit: 1);
       if (oldRows.isEmpty) throw StateError('Inventaris tidak ditemukan.');
       final old = oldRows.first;
+      final wasSample = (old['is_sample'] as num? ?? 0) == 1;
+      final accountingValuesChanged =
+          (old['acquisition_cost'] as num? ?? 0).toInt() != acquisitionCost ||
+          (old['residual_value'] as num? ?? 0).toInt() != residualValue ||
+          (old['useful_life_months'] as num? ?? 0).toInt() != usefulLifeMonths;
+      if (!wasSample && accountingValuesChanged) {
+        throw StateError(
+          'Nilai perolehan, nilai sisa, dan umur manfaat aset yang sudah tercatat tidak dapat diedit langsung. Gunakan alur koreksi aset agar neraca dan riwayat akuntansi tetap konsisten.',
+        );
+      }
       if (old['usage_status']?.toString() != 'disposed' && usageStatus == 'disposed') {
         throw StateError('Pelepasan aset belum didukung. Status tidak diubah agar nilai aset tidak hilang dari neraca tanpa pencatatan hasil pelepasan.');
       }
       final now = DateTime.now().toIso8601String();
-      final wasSample = (old['is_sample'] as num? ?? 0) == 1;
       final becomesReal = wasSample && acquisitionCost > 0;
       await txn.update('assets', {
         'name': name.trim(), 'category': category.trim(), 'quantity': quantity, 'unit': unit.trim(),
