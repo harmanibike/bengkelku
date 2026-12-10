@@ -3773,4 +3773,276 @@ void main() {
     expect(container['quantity_remaining'], 10);
   });
 
+  test('variant purchase can be sold and partially returned without touching parent stock', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {
+      'name': 'Pemasok Siklus Varian',
+    });
+    final productId = await db.insert('products', {
+      'name': 'Ban Sepeda Siklus Varian',
+      'purchase_price': 10000,
+      'selling_price': 20000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': '26 x 1.75',
+      'sku': 'BAN-26-175',
+      'barcode': '8990000000261',
+      'purchase_price': 12000,
+      'selling_price': 25000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'INV-UJI-SIKLUS-VARIAN',
+      supplierId: supplierId,
+      items: [
+        {
+          'product_id': productId,
+          'variant_id': variantId,
+          'product_name': 'Ban Sepeda Siklus Varian - 26 x 1.75',
+          'quantity': 4,
+          'unit_cost': 15000,
+          'discount': 0,
+        },
+      ],
+    );
+    final purchaseItem = (await db.query(
+      'purchase_items',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+      limit: 1,
+    )).single;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {purchaseItem['id'] as int: 4},
+    );
+
+    final sellable = await SaleRepository().getSellableProducts(
+      keyword: '8990000000261',
+    );
+    expect(sellable, hasLength(1));
+    expect(sellable.single['variant_id'], variantId);
+    expect(sellable.single['selling_price'], 25000);
+
+    final saleId = await SaleRepository().checkout(
+      items: [
+        {
+          'product_id': productId,
+          'variant_id': variantId,
+          'product_name': 'Ban Sepeda Siklus Varian - 26 x 1.75',
+          'quantity': 2,
+          'unit_price': 25000,
+        },
+      ],
+      paid: 50000,
+      paymentMethod: 'cash',
+    );
+
+    final saleItem = (await db.query(
+      'sale_items',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+      limit: 1,
+    )).single;
+    expect(saleItem['variant_id'], variantId);
+    expect(saleItem['purchase_price'], 15000);
+
+    var parent = (await db.query(
+      'products',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    )).single;
+    var variant = (await db.query(
+      'product_variants',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [variantId],
+      limit: 1,
+    )).single;
+    var batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+      limit: 1,
+    )).single;
+    expect(parent['stock'], 0);
+    expect(variant['stock'], 2);
+    expect(batch['quantity_remaining'], 2);
+
+    final saleMovement = (await db.query(
+      'stock_movements',
+      where: "reference_type = 'sale' AND reference_id = ?",
+      whereArgs: [saleId],
+      limit: 1,
+    )).single;
+    expect(saleMovement['variant_id'], variantId);
+    final saleAllocations = await db.query(
+      'sale_batch_allocations',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    );
+    expect(saleAllocations, hasLength(1));
+    expect(saleAllocations.single['quantity'], 2);
+
+    final returnId = await SaleReturnRepository().createReturn(
+      saleId: saleId,
+      items: [
+        {'sale_item_id': saleItem['id'], 'quantity': 1},
+      ],
+      refundAmount: 25000,
+      notes: 'Uji retur varian',
+    );
+
+    parent = (await db.query(
+      'products',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    )).single;
+    variant = (await db.query(
+      'product_variants',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [variantId],
+      limit: 1,
+    )).single;
+    batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+      limit: 1,
+    )).single;
+    expect(parent['stock'], 0);
+    expect(variant['stock'], 3);
+    expect(batch['quantity_remaining'], 3);
+
+    final returnItem = (await db.query(
+      'sale_return_items',
+      where: 'sale_return_id = ?',
+      whereArgs: [returnId],
+      limit: 1,
+    )).single;
+    final returnAllocations = await db.query(
+      'sale_return_batch_allocations',
+      where: 'sale_return_item_id = ?',
+      whereArgs: [returnItem['id']],
+    );
+    expect(returnAllocations, hasLength(1));
+    expect(returnAllocations.single['batch_id'], batch['id']);
+    expect(returnAllocations.single['quantity'], 1);
+    final returnMovement = (await db.query(
+      'stock_movements',
+      where: "reference_type = 'sale_return' AND reference_id = ?",
+      whereArgs: [returnId],
+      limit: 1,
+    )).single;
+    expect(returnMovement['variant_id'], variantId);
+  });
+
+  test('cancelling a variant sale restores its variant stock and original cost batch', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Uji Batal Varian',
+      'selling_price': 20000,
+      'purchase_price': 10000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran M',
+      'selling_price': 30000,
+      'purchase_price': 15000,
+      'stock': 2,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'quantity_received': 2,
+      'quantity_remaining': 2,
+      'unit_cost': 15000,
+      'received_at': DateTime(2026, 1, 1).toIso8601String(),
+    });
+
+    final saleId = await SaleRepository().checkout(
+      items: [
+        {
+          'product_id': productId,
+          'variant_id': variantId,
+          'product_name': 'Produk Induk Uji Batal Varian - Ukuran M',
+          'quantity': 1,
+          'unit_price': 30000,
+        },
+      ],
+      paid: 30000,
+      paymentMethod: 'cash',
+    );
+
+    var variant = (await db.query(
+      'product_variants',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [variantId],
+      limit: 1,
+    )).single;
+    var batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+      limit: 1,
+    )).single;
+    expect(variant['stock'], 1);
+    expect(batch['quantity_remaining'], 1);
+
+    await SaleRepository().cancelSale(
+      id: saleId,
+      reason: 'Uji pembatalan penjualan varian',
+    );
+
+    variant = (await db.query(
+      'product_variants',
+      columns: ['stock'],
+      where: 'id = ?',
+      whereArgs: [variantId],
+      limit: 1,
+    )).single;
+    batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+      limit: 1,
+    )).single;
+    expect(variant['stock'], 2);
+    expect(batch['quantity_remaining'], 2);
+    expect(
+      await db.query(
+        'stock_movements',
+        where: "reference_type = 'sale_cancel' AND reference_id = ? AND variant_id = ?",
+        whereArgs: [saleId, variantId],
+      ),
+      hasLength(1),
+    );
+    final sale = (await db.query(
+      'sales',
+      columns: ['payment_status'],
+      where: 'id = ?',
+      whereArgs: [saleId],
+      limit: 1,
+    )).single;
+    expect(sale['payment_status'], 'cancelled');
+  });
+
 }
