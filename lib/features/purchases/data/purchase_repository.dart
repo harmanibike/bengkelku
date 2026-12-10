@@ -7,24 +7,39 @@ import '../../../core/auth/auth_session.dart';
 class PurchaseRepository {
   Future<Database> get _db => AppDatabase.instance.database;
 
-  Future<List<Map<String, Object?>>> getPurchases({String keyword = ''}) async {
+  Future<List<Map<String, Object?>>> getPurchases({
+    String keyword = '',
+    String? paymentStatus,
+    String? receivingStatus,
+    DateTime? fromDate,
+    DateTime? toDate,
+  }) async {
     AuthSession.instance.requireAdmin('Fitur pembelian hanya dapat diakses Admin.');
     final db = await _db;
     final term = keyword.trim();
     return db.rawQuery('''
       SELECT p.*, s.name AS supplier_name
       FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id
-      WHERE ? = '' OR p.invoice_number LIKE ? OR s.name LIKE ?
+      WHERE (? = '' OR p.invoice_number LIKE ? OR s.name LIKE ?
         OR COALESCE(p.marketplace, '') LIKE ?
         OR COALESCE(p.order_number, '') LIKE ?
         OR COALESCE(p.tracking_number, '') LIKE ?
         OR EXISTS (
           SELECT 1 FROM purchase_items pi
           WHERE pi.purchase_id = p.id AND pi.product_name LIKE ?
-        )
+        ))
+        AND (? IS NULL OR p.payment_status = ?)
+        AND (? IS NULL OR p.receiving_status = ?)
+        AND (? IS NULL OR substr(p.purchase_date, 1, 10) >= ?)
+        AND (? IS NULL OR substr(p.purchase_date, 1, 10) <= ?)
       ORDER BY p.purchase_date DESC, p.id DESC
-    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%', '%$term%', '%$term%']);
+    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%', '%$term%', '%$term%',
+      paymentStatus, paymentStatus, receivingStatus, receivingStatus,
+      fromDate == null ? null : _dateKey(fromDate), fromDate == null ? null : _dateKey(fromDate),
+      toDate == null ? null : _dateKey(toDate), toDate == null ? null : _dateKey(toDate)]);
   }
+
+  String _dateKey(DateTime value) => '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
 
   Future<List<Map<String, Object?>>> getPurchaseItems(int purchaseId) async {
     AuthSession.instance.requireAdmin('Fitur pembelian hanya dapat diakses Admin.');
