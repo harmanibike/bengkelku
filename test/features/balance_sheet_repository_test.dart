@@ -54,6 +54,14 @@ void main() {
     );
 
     expect((await repository.getOpeningBalances()).values, everyElement(0));
+
+    final negativeOpening = await repository.getOpeningBalances();
+    negativeOpening['cash'] = -1;
+    await expectLater(
+      repository.saveOpeningBalances(negativeOpening),
+      throwsArgumentError,
+    );
+    expect((await repository.getOpeningBalances()).values, everyElement(0));
   });
 
   test(
