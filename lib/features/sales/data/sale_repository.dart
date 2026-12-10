@@ -1055,10 +1055,15 @@ class SaleRepository {
       ) ret ON ret.sale_id = sales.id
       WHERE (? = '' OR sales.invoice_number LIKE ?
          OR COALESCE(NULLIF(sales.customer_name, ''), customers.name, '') LIKE ?
-         OR COALESCE(sales.notes, '') LIKE ?)
+         OR COALESCE(sales.notes, '') LIKE ?
+         OR EXISTS (
+           SELECT 1 FROM sale_items
+           WHERE sale_items.sale_id = sales.id
+             AND sale_items.product_name LIKE ?
+         ))
       ORDER BY sales.transaction_date DESC, sales.id DESC
       LIMIT 200
-    ''', [term, '%$term%', '%$term%', '%$term%']);
+    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%']);
   }
 
   Future<Map<String, Object?>?> getSaleById(int id) async {
