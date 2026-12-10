@@ -1247,7 +1247,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
               controller: _search,
               onChanged: (_) => _reload(),
               decoration: InputDecoration(
-                hintText: 'Cari faktur, pemasok, atau nama toko',
+                hintText: 'Cari faktur, pemasok, toko, atau barang',
                 prefixIcon: const Icon(Icons.search, size: 20),
                 isDense: true,
               ),
