@@ -3188,6 +3188,11 @@ void main() {
         'discount': 0,
       }],
     );
+    final historyByVariantName = await purchases.getPurchases(
+      keyword: 'Ukuran A',
+    );
+    expect(historyByVariantName.map((row) => row['id']), contains(purchaseId));
+
     final purchaseItem = (await db.query('purchase_items',
       where: 'purchase_id = ?', whereArgs: [purchaseId])).single;
     final purchaseItemId = purchaseItem['id'] as int;
