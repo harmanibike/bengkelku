@@ -77,6 +77,8 @@ class SaleRepository {
         v.id AS variant_id,
         p.name || ' - ' || v.name AS name,
         p.name AS parent_name,
+        p.category AS category,
+        p.image_path AS image_path,
         p.unit AS unit,
         v.sku AS sku,
         v.barcode AS barcode,
