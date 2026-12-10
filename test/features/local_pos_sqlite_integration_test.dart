@@ -3192,6 +3192,26 @@ void main() {
       where: 'id = ?', whereArgs: [otherBatchId])).single['quantity_remaining'], 7);
     expect((await db.query('stock_movements',
       where: "reference_type = 'purchase_return_cancel' AND reference_id = ?", whereArgs: [returnId])).single['variant_id'], variantId);
+
+    final fullReturnId = await returns.createReturn(
+      purchaseId: purchaseId,
+      returnNumber: 'PR-UJI-RETUR-VARIAN-FULL',
+      quantities: {purchaseItemId: 4},
+    );
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 0);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 0);
+    await returns.cancelReturn(
+      returnId: fullReturnId,
+      reason: 'Uji pembatalan retur penuh varian',
+    );
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 4);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 4);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [otherBatchId])).single['quantity_remaining'], 7);
   });
 
   test('cancelling parent purchase return recalculates cost without variant batches', () async {
