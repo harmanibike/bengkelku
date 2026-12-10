@@ -53,7 +53,7 @@ void main() {
       throwsArgumentError,
     );
 
-    expect(await repository.getOpeningBalances(), everyElement(0));
+    expect((await repository.getOpeningBalances()).values, everyElement(0));
   });
 
   test(
