@@ -74,9 +74,9 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
             TextFormField(controller: brand, decoration: const InputDecoration(labelText: 'Merek')),
             TextFormField(controller: model, decoration: const InputDecoration(labelText: 'Tipe / model')),
             TextFormField(controller: serial, decoration: const InputDecoration(labelText: 'Nomor seri')),
-            TextFormField(controller: cost, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Harga perolehan total *', prefixText: 'Rp '), validator: (v) => parseCurrencyInput(v) < 0 ? 'Nominal tidak valid' : null),
-            TextFormField(controller: residual, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Nilai sisa', prefixText: 'Rp ')),
-            TextFormField(controller: life, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Umur manfaat (bulan, 0 = tanpa penyusutan)')),
+            TextFormField(controller: cost, enabled: wasSample, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Harga perolehan total *', prefixText: 'Rp '), validator: (v) => parseCurrencyInput(v) < 0 ? 'Nominal tidak valid' : null),
+            TextFormField(controller: residual, enabled: wasSample, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()], decoration: const InputDecoration(labelText: 'Nilai sisa', prefixText: 'Rp ')),
+            TextFormField(controller: life, enabled: wasSample, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Umur manfaat (bulan, 0 = tanpa penyusutan)')),
             TextFormField(controller: location, decoration: const InputDecoration(labelText: 'Lokasi penyimpanan')),
             DropdownButtonFormField<String>(
               initialValue: condition,
@@ -159,6 +159,8 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (wasSample)
               const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('Data ini masih contoh. Isi harga perolehan sebenarnya di atas Rp0 untuk mengubahnya menjadi inventaris asli.', style: TextStyle(color: Colors.blueGrey, fontSize: 12))),
+            if (!wasSample)
+              const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('Nilai akuntansi aset terkunci setelah pencatatan. Untuk mengubah harga perolehan, nilai sisa, atau umur manfaat, gunakan proses koreksi akuntansi agar riwayat dan neraca tetap benar.', style: TextStyle(color: Colors.blueGrey, fontSize: 12))),
             TextFormField(controller: name, decoration: const InputDecoration(labelText: 'Nama alat / aset *'), validator: (v) => v == null || v.trim().isEmpty ? 'Wajib diisi' : null),
             TextFormField(controller: category, decoration: const InputDecoration(labelText: 'Kategori')),
             Row(children: [
