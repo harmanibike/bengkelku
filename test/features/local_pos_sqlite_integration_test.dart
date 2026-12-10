@@ -978,6 +978,61 @@ void main() {
     expect(sessions.single['status'], 'applied');
   });
 
+  test('stock opname counts and adjusts variant stock independently', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Opname Varian',
+      'selling_price': 20000,
+      'purchase_price': 9000,
+      'stock': 0,
+      'track_stock': 0,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Varian Opname A',
+      'selling_price': 25000,
+      'purchase_price': 12000,
+      'stock': 5,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'batch_code': 'VAR-OPN-AWAL',
+      'quantity_received': 5,
+      'quantity_remaining': 5,
+      'unit_cost': 12000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+
+    final opname = StockOpnameRepository();
+    final sessionId = await opname.createSession();
+    final items = await opname.getItems(sessionId);
+    expect(items, hasLength(1));
+    expect(items.single['variant_id'], variantId);
+    expect(items.single['system_quantity'], 5);
+    await opname.setCount(items.single['id'] as int, 7);
+    await opname.applySession(sessionId);
+
+    expect((await db.query('product_variants',
+      columns: ['stock'], where: 'id = ?', whereArgs: [variantId])).single['stock'], 7);
+    expect((await db.query('products',
+      columns: ['stock'], where: 'id = ?', whereArgs: [productId])).single['stock'], 0);
+    final adjustment = await db.query('inventory_cost_batches',
+      where: 'variant_id = ? AND batch_code = ?',
+      whereArgs: [variantId, 'OPN-$sessionId-V$variantId']);
+    expect(adjustment.single['quantity_remaining'], 2);
+    expect(adjustment.single['unit_cost'], 12000);
+    final movement = await db.query('stock_movements',
+      where: "reference_type = 'stock_opname' AND reference_id = ?",
+      whereArgs: [sessionId]);
+    expect(movement, hasLength(1));
+    expect(movement.single['variant_id'], variantId);
+    expect(movement.single['quantity'], 2);
+  });
+
   test('stock opname refuses to overwrite stock changed during counting', () async {
     final db = await AppDatabase.instance.database;
     final productId = await db.insert('products', {
