@@ -27,8 +27,8 @@ class PurchaseReturnRepository {
     return db.rawQuery('''
       SELECT pi.id AS purchase_item_id, pi.product_id, pi.variant_id, pi.product_name,
         pi.quantity AS purchased_quantity, pi.quantity_received AS received_quantity, pi.unit_cost,
-        COALESCE(pr.package_tracking_enabled, 0) AS package_tracking_enabled,
-        COALESCE(pr.package_size, 0) AS package_size,
+        CASE WHEN pi.variant_id IS NULL THEN COALESCE(pr.package_tracking_enabled, 0) ELSE 0 END AS package_tracking_enabled,
+        CASE WHEN pi.variant_id IS NULL THEN COALESCE(pr.package_size, 0) ELSE 0 END AS package_size,
         COALESCE(pr.package_unit_name, '') AS package_unit_name,
         COALESCE(pr.base_unit_name, '') AS base_unit_name,
         COALESCE((SELECT COUNT(*) FROM product_package_containers pc WHERE pc.source_purchase_id = pi.purchase_id AND pc.source_purchase_item_id = pi.id AND pc.status = 'sealed'), 0) AS source_sealed_packages,
@@ -375,7 +375,7 @@ class PurchaseReturnRepository {
         final productId = item['product_id'] as int?;
         var sealedPackages = 0;
         var looseQuantity = 0;
-        if (productId != null) {
+        if (productId != null && item['variant_id'] == null) {
           final productRows = await txn.query('products', columns: ['package_tracking_enabled', 'package_size'], where: 'id = ?', whereArgs: [productId], limit: 1);
           final tracked = productRows.isNotEmpty && (productRows.first['package_tracking_enabled'] as num?)?.toInt() == 1;
           if (tracked) {
