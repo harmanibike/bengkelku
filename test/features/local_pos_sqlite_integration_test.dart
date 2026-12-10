@@ -4011,6 +4011,11 @@ void main() {
       paymentMethod: 'cash',
     );
 
+    final historyByVariant = await SaleRepository().getSales(
+      keyword: 'ukuran 26 inci',
+    );
+    expect(historyByVariant.map((sale) => sale['id']), contains(saleId));
+
     var variant = (await db.query(
       'product_variants',
       where: 'id = ?',
