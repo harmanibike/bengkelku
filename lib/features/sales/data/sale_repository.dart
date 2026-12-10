@@ -1032,7 +1032,12 @@ class SaleRepository {
     });
   }
 
-  Future<List<Map<String, Object?>>> getSales({String keyword = ''}) async {
+  Future<List<Map<String, Object?>>> getSales({
+    String keyword = '',
+    String? paymentStatus,
+    DateTime? fromDate,
+    DateTime? toDate,
+  }) async {
     AuthSession.instance.requireCashierOrAdmin('Akun Mekanik tidak memiliki akses riwayat penjualan.');
     final db = await _db;
     final term = keyword.trim();
@@ -1061,10 +1066,18 @@ class SaleRepository {
            WHERE sale_items.sale_id = sales.id
              AND sale_items.product_name LIKE ?
          ))
+        AND (? IS NULL OR sales.payment_status = ?)
+        AND (? IS NULL OR substr(sales.transaction_date, 1, 10) >= ?)
+        AND (? IS NULL OR substr(sales.transaction_date, 1, 10) <= ?)
       ORDER BY sales.transaction_date DESC, sales.id DESC
       LIMIT 200
-    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%']);
+    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%',
+      paymentStatus, paymentStatus,
+      fromDate == null ? null : _salesDateKey(fromDate), fromDate == null ? null : _salesDateKey(fromDate),
+      toDate == null ? null : _salesDateKey(toDate), toDate == null ? null : _salesDateKey(toDate)]);
   }
+
+  String _salesDateKey(DateTime value) => '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
 
   Future<Map<String, Object?>?> getSaleById(int id) async {
     AuthSession.instance.requireCashierOrAdmin('Akun Mekanik tidak memiliki akses detail penjualan.');
