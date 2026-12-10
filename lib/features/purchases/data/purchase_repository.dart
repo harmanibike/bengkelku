@@ -14,9 +14,16 @@ class PurchaseRepository {
     return db.rawQuery('''
       SELECT p.*, s.name AS supplier_name
       FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id
-      WHERE ? = '' OR p.invoice_number LIKE ? OR s.name LIKE ? OR COALESCE(p.marketplace, '') LIKE ? OR COALESCE(p.order_number, '') LIKE ? OR COALESCE(p.tracking_number, '') LIKE ?
+      WHERE ? = '' OR p.invoice_number LIKE ? OR s.name LIKE ?
+        OR COALESCE(p.marketplace, '') LIKE ?
+        OR COALESCE(p.order_number, '') LIKE ?
+        OR COALESCE(p.tracking_number, '') LIKE ?
+        OR EXISTS (
+          SELECT 1 FROM purchase_items pi
+          WHERE pi.purchase_id = p.id AND pi.product_name LIKE ?
+        )
       ORDER BY p.purchase_date DESC, p.id DESC
-    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%', '%$term%']);
+    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%', '%$term%', '%$term%']);
   }
 
   Future<List<Map<String, Object?>>> getPurchaseItems(int purchaseId) async {
