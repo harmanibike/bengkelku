@@ -3948,4 +3948,38 @@ void main() {
     expect(cancelMovement['variant_id'], variantId);
   });
 
+  test('low stock report counts active product variants separately', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Stok Rendah',
+      'stock': 2,
+      'minimum_stock': 3,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran Kecil',
+      'stock': 0,
+      'minimum_stock': 2,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran Besar Nonaktif',
+      'stock': 0,
+      'minimum_stock': 2,
+      'track_stock': 1,
+      'is_active': 0,
+    });
+
+    final summary = await ReportRepository().getSummary(
+      start: DateTime(2000, 1, 1),
+      end: DateTime(2100, 1, 1),
+    );
+
+    expect(summary['low_stock'], 2);
+  });
+
 }
