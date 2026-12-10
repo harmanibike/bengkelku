@@ -4176,4 +4176,98 @@ void main() {
     expect(summary['low_stock'], 2);
   });
 
+  test('purchase and sales history filters apply status and inclusive date ranges', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Filter Uji'});
+    final purchases = PurchaseRepository();
+    final paidPurchaseId = await purchases.createPurchase(
+      invoiceNumber: 'FILTER-PO-PAID',
+      supplierId: supplierId,
+      purchaseDate: DateTime(2026, 12, 1),
+      initialPayment: 10000,
+      paymentMethod: 'cash',
+      items: [{
+        'product_id': null,
+        'product_name': 'Barang Filter Lunas',
+        'quantity': 1,
+        'unit_cost': 10000,
+        'discount': 0,
+      }],
+    );
+    final pendingPurchaseId = await purchases.createPurchase(
+      invoiceNumber: 'FILTER-PO-PENDING',
+      supplierId: supplierId,
+      purchaseDate: DateTime(2026, 12, 5),
+      items: [{
+        'product_id': null,
+        'product_name': 'Barang Filter Belum Bayar',
+        'quantity': 1,
+        'unit_cost': 20000,
+        'discount': 0,
+      }],
+    );
+    await db.update(
+      'purchases',
+      {'receiving_status': 'pending'},
+      where: 'id = ?',
+      whereArgs: [pendingPurchaseId],
+    );
+
+    final paidPurchases = await purchases.getPurchases(paymentStatus: 'paid');
+    expect(paidPurchases.map((row) => row['id']), contains(paidPurchaseId));
+    expect(paidPurchases.map((row) => row['id']), isNot(contains(pendingPurchaseId)));
+    final pendingReceipts = await purchases.getPurchases(receivingStatus: 'pending');
+    expect(pendingReceipts.map((row) => row['id']), contains(pendingPurchaseId));
+    final datedPurchases = await purchases.getPurchases(
+      fromDate: DateTime(2026, 12, 1),
+      toDate: DateTime(2026, 12, 1),
+    );
+    expect(datedPurchases.map((row) => row['id']), contains(paidPurchaseId));
+    expect(datedPurchases.map((row) => row['id']), isNot(contains(pendingPurchaseId)));
+
+    final productId = await db.insert('products', {
+      'name': 'Produk Filter Penjualan',
+      'selling_price': 10000,
+      'purchase_price': 0,
+      'stock': 0,
+      'track_stock': 0,
+      'is_active': 1,
+    });
+    final sales = SaleRepository();
+    final paidSaleId = await sales.checkout(
+      items: [{
+        'product_id': productId,
+        'product_name': 'Produk Filter Penjualan',
+        'quantity': 1,
+        'unit_price': 10000,
+      }],
+      paid: 10000,
+      paymentMethod: 'cash',
+    );
+    final unpaidSaleId = await sales.checkout(
+      items: [{
+        'product_id': productId,
+        'product_name': 'Produk Filter Penjualan',
+        'quantity': 1,
+        'unit_price': 10000,
+      }],
+      paid: 0,
+    );
+    await db.update('sales', {'transaction_date': '2026-12-01T10:00:00.000'}, where: 'id = ?', whereArgs: [paidSaleId]);
+    await db.update('sales', {'transaction_date': '2026-12-05T10:00:00.000'}, where: 'id = ?', whereArgs: [unpaidSaleId]);
+
+    final paidSales = await sales.getSales(paymentStatus: 'paid');
+    expect(paidSales.map((row) => row['id']), contains(paidSaleId));
+    expect(paidSales.map((row) => row['id']), isNot(contains(unpaidSaleId)));
+    final unpaidSales = await sales.getSales(paymentStatus: 'unpaid');
+    expect(unpaidSales.map((row) => row['id']), contains(unpaidSaleId));
+    final datedSales = await sales.getSales(
+      fromDate: DateTime(2026, 12, 1),
+      toDate: DateTime(2026, 12, 1),
+    );
+    expect(datedSales.map((row) => row['id']), contains(paidSaleId));
+    expect(datedSales.map((row) => row['id']), isNot(contains(unpaidSaleId)));
+  });
+
+
 }
