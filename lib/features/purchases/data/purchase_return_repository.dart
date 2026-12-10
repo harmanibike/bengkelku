@@ -675,7 +675,7 @@ class PurchaseReturnRepository {
         final productId = (returnItem['product_id'] as num?)?.toInt();
         final batches = await txn.query(
           'inventory_cost_batches',
-          columns: ['product_id', 'variant_id'],
+          columns: ['product_id', 'variant_id', 'purchase_item_id'],
           where: 'id = ?',
           whereArgs: [batchId],
           limit: 1,
@@ -683,7 +683,9 @@ class PurchaseReturnRepository {
         final variantId = (returnItem['variant_id'] as num?)?.toInt();
         if (productId == null || batches.isEmpty ||
             (batches.first['product_id'] as num?)?.toInt() != productId ||
-            (batches.first['variant_id'] as num?)?.toInt() != variantId) {
+            (batches.first['variant_id'] as num?)?.toInt() != variantId ||
+            (batches.first['purchase_item_id'] as num?)?.toInt() !=
+                (returnItem['purchase_item_id'] as num?)?.toInt()) {
           throw StateError(
             'Batch alokasi tidak sesuai dengan produk retur. Pembatalan dihentikan.',
           );
