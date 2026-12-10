@@ -259,11 +259,22 @@ class ReportRepository {
       ) refunds ON refunds.return_id = pr.id
       LEFT JOIN (
         SELECT pri.purchase_return_id,
-          SUM(CASE WHEN prod.id IS NOT NULL AND COALESCE(prod.track_stock, 0) = 1
+          SUM(CASE
+            WHEN (
+              (pri.variant_id IS NOT NULL AND
+                (variant.id IS NULL OR COALESCE(variant.track_stock, 0) = 1))
+              OR
+              (pri.variant_id IS NULL AND prod.id IS NOT NULL AND COALESCE(prod.track_stock, 0) = 1)
+            )
             AND COALESCE(alloc.allocated_quantity, 0) != pri.quantity
-            THEN 1 ELSE 0 END) AS issue_count
+            THEN 1 ELSE 0 END) AS issue_count,
+          SUM(CASE
+            WHEN pri.variant_id IS NOT NULL AND variant.id IS NULL
+            THEN 1 ELSE 0 END) AS missing_variant_count
         FROM purchase_return_items pri
         LEFT JOIN products prod ON prod.id = pri.product_id
+        LEFT JOIN product_variants variant
+          ON variant.id = pri.variant_id AND variant.product_id = pri.product_id
         LEFT JOIN (
           SELECT return_item_id, SUM(quantity) AS allocated_quantity
           FROM purchase_return_batch_allocations
@@ -277,6 +288,7 @@ class ReportRepository {
           OR pr.credit_applied != COALESCE(credits.applied_total, 0)
           OR pr.refund_received != COALESCE(refunds.cash_refund, 0)
           OR COALESCE(batch_issues.issue_count, 0) > 0
+          OR COALESCE(batch_issues.missing_variant_count, 0) > 0
           OR pr.credit_applied + pr.refund_received > pr.total_amount
         )
         AND (
