@@ -3794,10 +3794,10 @@ void main() {
       'track_stock': 1,
       'is_active': 1,
     });
-    await db.insert('app_settings', {
-      'setting_key': 'purchase_cost_method',
-      'setting_value': 'per_batch',
-    });
+    await db.rawInsert(
+      "INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES (?, ?)",
+      ['purchase_cost_method', 'per_batch'],
+    );
     final batchId = await db.insert('inventory_cost_batches', {
       'product_id': productId,
       'variant_id': variantId,
