@@ -438,7 +438,7 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
               controller: _search,
               onChanged: (_) => _loadSales(),
               decoration: InputDecoration(
-                hintText: 'Cari nomor nota atau catatan',
+                hintText: 'Cari nota, pelanggan, produk, atau varian',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: IconButton(
                   onPressed: () {
