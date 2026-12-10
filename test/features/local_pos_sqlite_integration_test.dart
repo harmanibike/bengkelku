@@ -3773,4 +3773,179 @@ void main() {
     expect(container['quantity_remaining'], 10);
   });
 
+  test('variant sale consumes its own stock and cost batch, then partial return restores both', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Ban Luar Uji Varian',
+      'selling_price': 0,
+      'purchase_price': 0,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': ' ukuran 26 inci',
+      'sku': 'BAN-26-UJI',
+      'barcode': '8990000000260',
+      'purchase_price': 12000,
+      'selling_price': 25000,
+      'stock': 5,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('app_settings', {
+      'setting_key': 'purchase_cost_method',
+      'setting_value': 'per_batch',
+    });
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'quantity_received': 5,
+      'quantity_remaining': 5,
+      'unit_cost': 12000,
+    });
+
+    final sellable = await SaleRepository().getSellableProducts(
+      keyword: '8990000000260',
+    );
+    expect(sellable, hasLength(1));
+    expect(sellable.single['variant_id'], variantId);
+    expect(sellable.single['barcode'], '8990000000260');
+
+    final saleId = await SaleRepository().checkout(
+      items: [
+        {
+          'product_id': productId,
+          'variant_id': variantId,
+          'product_name': 'Ban Luar Uji Varian - ukuran 26 inci',
+          'quantity': 2,
+          'unit_price': 25000,
+        },
+      ],
+      paid: 50000,
+      paymentMethod: 'cash',
+    );
+
+    var variant = (await db.query(
+      'product_variants',
+      where: 'id = ?',
+      whereArgs: [variantId],
+    )).single;
+    var batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    final saleItem = (await db.query(
+      'sale_items',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    )).single;
+    expect(variant['stock'], 3);
+    expect(batch['quantity_remaining'], 3);
+    expect(saleItem['variant_id'], variantId);
+    expect(saleItem['purchase_price'], 12000);
+    expect(await db.query(
+      'sale_batch_allocations',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    ), hasLength(1));
+
+    await SaleReturnRepository().createReturn(
+      saleId: saleId,
+      items: [
+        {'sale_item_id': saleItem['id'] as int, 'quantity': 1},
+      ],
+      refundAmount: 25000,
+      notes: 'Retur satu unit varian',
+    );
+
+    variant = (await db.query(
+      'product_variants',
+      where: 'id = ?',
+      whereArgs: [variantId],
+    )).single;
+    batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    expect(variant['stock'], 4);
+    expect(batch['quantity_remaining'], 4);
+    final returnMovement = (await db.query(
+      'stock_movements',
+      where: "reference_type = 'sale_return' AND reference_id = ?",
+      whereArgs: [
+        (await db.query('sale_returns',
+          where: 'sale_id = ?', whereArgs: [saleId])).single['id'],
+      ],
+    )).single;
+    expect(returnMovement['variant_id'], variantId);
+  });
+
+  test('cancelling a variant sale restores the variant stock and original cost batch', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Rantai Uji Varian',
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': '9 speed',
+      'selling_price': 30000,
+      'purchase_price': 15000,
+      'stock': 3,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'quantity_received': 3,
+      'quantity_remaining': 3,
+      'unit_cost': 15000,
+    });
+
+    final saleId = await SaleRepository().checkout(
+      items: [
+        {
+          'product_id': productId,
+          'variant_id': variantId,
+          'product_name': 'Rantai Uji Varian - 9 speed',
+          'quantity': 2,
+          'unit_price': 30000,
+        },
+      ],
+      paid: 60000,
+      paymentMethod: 'cash',
+    );
+
+    await SaleRepository().cancelSale(
+      id: saleId,
+      reason: 'Uji pemulihan stok varian',
+    );
+
+    final variant = (await db.query(
+      'product_variants',
+      where: 'id = ?',
+      whereArgs: [variantId],
+    )).single;
+    final batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    final cancelMovement = (await db.query(
+      'stock_movements',
+      where: "reference_type = 'sale_cancel' AND reference_id = ?",
+      whereArgs: [saleId],
+    )).single;
+    expect(variant['stock'], 3);
+    expect(batch['quantity_remaining'], 3);
+    expect(cancelMovement['variant_id'], variantId);
+  });
+
 }
