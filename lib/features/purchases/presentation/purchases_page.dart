@@ -24,6 +24,34 @@ class _PurchasesPageState extends State<PurchasesPage> {
   final _products = ProductRepository();
   final _search = TextEditingController();
   late Future<List<Map<String, Object?>>> _future;
+  String _paymentFilter = '';
+  String _receiptFilter = '';
+  DateTime? _fromDate;
+  DateTime? _toDate;
+
+  String _filterDateLabel(DateTime? value) => value == null
+      ? 'Semua'
+      : '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}/${value.year}';
+
+  Future<void> _pickFilterDate({required bool start}) async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: (start ? _fromDate : _toDate) ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      if (start) {
+        _fromDate = selected;
+        if (_toDate != null && _toDate!.isBefore(selected)) _toDate = selected;
+      } else {
+        _toDate = selected;
+        if (_fromDate != null && _fromDate!.isAfter(selected)) _fromDate = selected;
+      }
+    });
+    await _reload();
+  }
 
   @override
   void initState() {
@@ -72,7 +100,13 @@ class _PurchasesPageState extends State<PurchasesPage> {
   }
 
   Future<void> _reload() async {
-    final next = _purchases.getPurchases(keyword: _search.text);
+    final next = _purchases.getPurchases(
+      keyword: _search.text,
+      paymentStatus: _paymentFilter.isEmpty ? null : _paymentFilter,
+      receivingStatus: _receiptFilter.isEmpty ? null : _receiptFilter,
+      fromDate: _fromDate,
+      toDate: _toDate,
+    );
     setState(() => _future = next);
     await next;
   }
@@ -1251,6 +1285,58 @@ class _PurchasesPageState extends State<PurchasesPage> {
                 prefixIcon: const Icon(Icons.search, size: 20),
                 isDense: true,
               ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DropdownButton<String>(
+                  value: _paymentFilter,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  hint: const Text('Pembayaran'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Semua bayar')),
+                    DropdownMenuItem(value: 'paid', child: Text('Lunas')),
+                    DropdownMenuItem(value: 'partial', child: Text('Sebagian')),
+                    DropdownMenuItem(value: 'unpaid', child: Text('Belum lunas')),
+                    DropdownMenuItem(value: 'cancelled', child: Text('Dibatalkan')),
+                  ],
+                  onChanged: (value) { setState(() => _paymentFilter = value ?? ''); _reload(); },
+                ),
+                DropdownButton<String>(
+                  value: _receiptFilter,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  hint: const Text('Penerimaan'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Semua barang')),
+                    DropdownMenuItem(value: 'pending', child: Text('Belum diterima')),
+                    DropdownMenuItem(value: 'partial', child: Text('Sebagian')),
+                    DropdownMenuItem(value: 'received', child: Text('Diterima')),
+                  ],
+                  onChanged: (value) { setState(() => _receiptFilter = value ?? ''); _reload(); },
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _pickFilterDate(start: true),
+                  icon: const Icon(Icons.calendar_today, size: 14),
+                  label: Text('Dari ${_filterDateLabel(_fromDate)}'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _pickFilterDate(start: false),
+                  icon: const Icon(Icons.event, size: 14),
+                  label: Text('Sampai ${_filterDateLabel(_toDate)}'),
+                ),
+                if (_paymentFilter.isNotEmpty || _receiptFilter.isNotEmpty || _fromDate != null || _toDate != null)
+                  TextButton(
+                    onPressed: () { setState(() { _paymentFilter = ''; _receiptFilter = ''; _fromDate = null; _toDate = null; }); _reload(); },
+                    child: const Text('Reset filter'),
+                  ),
+              ],
             ),
           ),
           Expanded(
