@@ -516,16 +516,14 @@ class PurchaseReturnRepository {
           whereArgs: [...ownerArgs, item['purchase_item_id']],
           orderBy: 'received_at ASC, id ASC',
         );
-        final batches = isPackageTracked
+        final batches = variantId != null || isPackageTracked || sourceBatches.isNotEmpty
             ? sourceBatches
-            : sourceBatches.isNotEmpty
-                ? sourceBatches
-                : await txn.query(
-                    'inventory_cost_batches',
-                    where: 'product_id = ? AND $variantFilter AND quantity_remaining > 0',
-                    whereArgs: ownerArgs,
-                    orderBy: 'received_at ASC, id ASC',
-                  );
+            : await txn.query(
+                'inventory_cost_batches',
+                where: 'product_id = ? AND variant_id IS NULL AND quantity_remaining > 0',
+                whereArgs: [productId],
+                orderBy: 'received_at ASC, id ASC',
+              );
         for (final batch in batches) {
           if (batchRemaining <= 0) break;
           final availableBatch = batch['quantity_remaining'] as int? ?? 0;
