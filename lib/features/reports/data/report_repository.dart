@@ -266,7 +266,10 @@ class ReportRepository {
               OR
               (pri.variant_id IS NULL AND prod.id IS NOT NULL AND COALESCE(prod.track_stock, 0) = 1)
             )
-            AND COALESCE(alloc.allocated_quantity, 0) != pri.quantity
+            AND (
+              COALESCE(alloc.allocated_quantity, 0) != pri.quantity
+              OR COALESCE(alloc.source_mismatch_count, 0) > 0
+            )
             THEN 1 ELSE 0 END) AS issue_count,
           SUM(CASE
             WHEN pri.variant_id IS NOT NULL AND variant.id IS NULL
@@ -276,9 +279,18 @@ class ReportRepository {
         LEFT JOIN product_variants variant
           ON variant.id = pri.variant_id AND variant.product_id = pri.product_id
         LEFT JOIN (
-          SELECT return_item_id, SUM(quantity) AS allocated_quantity
-          FROM purchase_return_batch_allocations
-          GROUP BY return_item_id
+          SELECT allocation.return_item_id,
+            SUM(allocation.quantity) AS allocated_quantity,
+            SUM(CASE
+              WHEN batch.id IS NULL
+                OR batch.product_id != item.product_id
+                OR COALESCE(batch.variant_id, -1) != COALESCE(item.variant_id, -1)
+                OR COALESCE(batch.purchase_item_id, -1) != COALESCE(item.purchase_item_id, -1)
+              THEN 1 ELSE 0 END) AS source_mismatch_count
+          FROM purchase_return_batch_allocations allocation
+          JOIN purchase_return_items item ON item.id = allocation.return_item_id
+          LEFT JOIN inventory_cost_batches batch ON batch.id = allocation.batch_id
+          GROUP BY allocation.return_item_id
         ) alloc ON alloc.return_item_id = pri.id
         GROUP BY pri.purchase_return_id
       ) batch_issues ON batch_issues.purchase_return_id = pr.id
