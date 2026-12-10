@@ -413,12 +413,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                                 Text('Pesanan $bought • Diterima $received • Sudah retur $returned • Bisa retur $available',
                                   style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                                if (isVariant)
-                                  const Text(
-                                    'Retur varian belum tersedia. Pilihan ini dinonaktifkan agar stok varian tidak berubah keliru.',
-                                    style: TextStyle(fontSize: 10, color: Colors.deepOrange),
-                                  )
-                                else if (tracked) ...[
+                                if (tracked) ...[
                                   const SizedBox(height: 5),
                                   Text('Asal faktur ini: $sealedAvailable kemasan utuh • $looseAvailable barang lepas',
                                     style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
