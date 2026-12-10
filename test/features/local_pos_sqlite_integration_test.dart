@@ -3091,6 +3091,109 @@ void main() {
   });
 
 
+  test('variant purchase return deducts and restores only its variant stock and cost batch', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Retur Varian Uji'});
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Retur Varian',
+      'purchase_price': 10000,
+      'selling_price': 20000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran A',
+      'purchase_price': 15000,
+      'selling_price': 25000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final otherVariantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran B',
+      'purchase_price': 7000,
+      'selling_price': 12000,
+      'stock': 7,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'INV-UJI-RETUR-VARIAN',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'variant_id': variantId,
+        'product_name': 'Produk Induk Retur Varian - Ukuran A',
+        'quantity': 4,
+        'unit_cost': 15000,
+        'discount': 0,
+      }],
+    );
+    final purchaseItem = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId])).single;
+    final purchaseItemId = purchaseItem['id'] as int;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {purchaseItemId: 4},
+    );
+    final otherBatchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': otherVariantId,
+      'quantity_received': 7,
+      'quantity_remaining': 7,
+      'unit_cost': 7000,
+      'received_at': DateTime(2026, 1, 1).toIso8601String(),
+    });
+    final sourceBatch = (await db.query('inventory_cost_batches',
+      where: 'purchase_item_id = ?', whereArgs: [purchaseItemId])).single;
+
+    final returns = PurchaseReturnRepository();
+    final returnId = await returns.createReturn(
+      purchaseId: purchaseId,
+      returnNumber: 'PR-UJI-RETUR-VARIAN',
+      quantities: {purchaseItemId: 2},
+    );
+    final returnedItem = (await db.query('purchase_return_items',
+      where: 'purchase_return_id = ?', whereArgs: [returnId])).single;
+    expect(returnedItem['variant_id'], variantId);
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 2);
+    expect((await db.query('products',
+      where: 'id = ?', whereArgs: [productId])).single['stock'], 0);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 2);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [otherBatchId])).single['quantity_remaining'], 7);
+    expect((await db.query('stock_movements',
+      where: "reference_type = 'purchase_return' AND reference_id = ?", whereArgs: [returnId])).single['variant_id'], variantId);
+
+    await expectLater(
+      returns.createReturn(
+        purchaseId: purchaseId,
+        returnNumber: 'PR-UJI-RETUR-VARIAN-LEBIH',
+        quantities: {purchaseItemId: 3},
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(await db.query('purchase_returns'), hasLength(1));
+
+    await returns.cancelReturn(returnId: returnId, reason: 'Uji pemulihan retur varian');
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 4);
+    expect((await db.query('products',
+      where: 'id = ?', whereArgs: [productId])).single['stock'], 0);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 4);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [otherBatchId])).single['quantity_remaining'], 7);
+    expect((await db.query('stock_movements',
+      where: "reference_type = 'purchase_return_cancel' AND reference_id = ?", whereArgs: [returnId])).single['variant_id'], variantId);
+  });
+
   test('cancelling parent purchase return recalculates cost without variant batches', () async {
     final db = await AppDatabase.instance.database;
     final supplierId = await db.insert('suppliers', {
