@@ -7,7 +7,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _databaseName = 'bengkelku_pos.db';
-  static const int currentVersion = 48;
+  static const int currentVersion = 59;
   static const int _databaseVersion = currentVersion;
 
   Database? _database;
@@ -225,6 +225,10 @@ class AppDatabase {
         stock INTEGER NOT NULL DEFAULT 0,
         minimum_stock INTEGER NOT NULL DEFAULT 0,
         track_stock INTEGER NOT NULL DEFAULT 1,
+        package_tracking_enabled INTEGER NOT NULL DEFAULT 0,
+        package_unit_name TEXT,
+        package_size INTEGER,
+        base_unit_name TEXT,
         description TEXT,
         image_path TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
@@ -232,6 +236,76 @@ class AppDatabase {
         updated_at TEXT
       )
     ''');
+
+    // Saldo fisik kemasan per produk; tidak mengubah stok satuan dasar.
+    batch.execute('''
+      CREATE TABLE product_package_containers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        package_size INTEGER NOT NULL CHECK(package_size > 0),
+        quantity_remaining INTEGER NOT NULL CHECK(quantity_remaining >= 0 AND quantity_remaining <= package_size),
+        status TEXT NOT NULL CHECK(status IN ('sealed', 'open', 'empty')),
+        opened_at TEXT,
+        source_purchase_id INTEGER,
+        source_purchase_item_id INTEGER,
+        source_quantity INTEGER,
+        source_status TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_product_package_containers_stock ON product_package_containers(product_id, status, id)');
+    batch.execute('CREATE INDEX idx_package_containers_purchase ON product_package_containers(source_purchase_id, source_purchase_item_id)');
+    batch.execute('''
+      CREATE TABLE product_package_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        container_id INTEGER,
+        event_type TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 0,
+        stock_before INTEGER NOT NULL DEFAULT 0,
+        stock_after INTEGER NOT NULL DEFAULT 0,
+        reference_type TEXT,
+        reference_id INTEGER,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE SET NULL
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_product_package_events_product ON product_package_events(product_id, created_at DESC, id DESC)');
+
+    // Alokasi fisik kemasan untuk transaksi penjualan; dipakai juga untuk
+    // pemulihan pembatalan dan retur sebagian.
+    batch.execute('''
+      CREATE TABLE product_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sale_id INTEGER NOT NULL,
+        sale_item_id INTEGER NOT NULL,
+        container_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK(returned_quantity >= 0 AND returned_quantity <= quantity),
+        opened_by_sale INTEGER NOT NULL DEFAULT 0 CHECK(opened_by_sale IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE RESTRICT,
+        FOREIGN KEY (sale_item_id) REFERENCES sale_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_product_package_allocations_sale ON product_package_allocations(sale_id, sale_item_id, id)');
+    batch.execute('''
+      CREATE TABLE sale_return_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sale_return_item_id INTEGER NOT NULL,
+        package_allocation_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (sale_return_item_id) REFERENCES sale_return_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (package_allocation_id) REFERENCES product_package_allocations(id) ON DELETE RESTRICT
+      )
+    ''');
+
 
     // Varian produk. Stok dan identitas barcode/SKU dikelola terpisah dari produk induk.
     batch.execute('''
@@ -389,6 +463,24 @@ class AppDatabase {
       )
     ''');
     batch.execute('CREATE INDEX idx_purchase_return_batch_alloc_return ON purchase_return_batch_allocations(return_id, return_item_id)');
+    batch.execute('''
+      CREATE TABLE purchase_return_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        return_id INTEGER NOT NULL,
+        return_item_id INTEGER NOT NULL,
+        container_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+        previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+        expected_quantity_remaining INTEGER NOT NULL CHECK(expected_quantity_remaining >= 0),
+        expected_status TEXT NOT NULL CHECK(expected_status IN ('sealed', 'open', 'empty')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (return_id) REFERENCES purchase_returns(id) ON DELETE RESTRICT,
+        FOREIGN KEY (return_item_id) REFERENCES purchase_return_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_purchase_return_package_alloc_return ON purchase_return_package_allocations(return_id, return_item_id)');
 
     batch.execute('''
       CREATE TABLE supplier_return_credit_applications (
@@ -524,6 +616,24 @@ class AppDatabase {
     ''');
     batch.execute('CREATE INDEX idx_service_part_allocations_item ON service_part_allocations(service_order_item_id)');
     batch.execute('''
+      CREATE TABLE service_part_package_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        service_order_item_id INTEGER NOT NULL,
+        container_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+        previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+        previous_opened_at TEXT,
+        expected_quantity_remaining INTEGER NOT NULL CHECK(expected_quantity_remaining >= 0),
+        expected_status TEXT NOT NULL CHECK(expected_status IN ('sealed', 'open', 'empty')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (service_order_item_id) REFERENCES service_order_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_service_part_package_alloc_item ON service_part_package_allocations(service_order_item_id, id)');
+
+    batch.execute('''
       CREATE TABLE service_part_change_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         service_order_id INTEGER NOT NULL,
@@ -612,6 +722,7 @@ class AppDatabase {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         sale_id INTEGER NOT NULL,
         product_id INTEGER,
+        variant_id INTEGER,
         product_name TEXT NOT NULL,
         quantity INTEGER NOT NULL DEFAULT 1,
         unit_price INTEGER NOT NULL DEFAULT 0,
@@ -626,6 +737,7 @@ class AppDatabase {
           ON DELETE SET NULL
       )
     ''');
+    batch.execute('CREATE INDEX idx_sale_items_variant ON sale_items(variant_id)');
 
     // Riwayat pergerakan stok.
     batch.execute('''
@@ -757,6 +869,14 @@ class AppDatabase {
         counted_quantity INTEGER,
         variance INTEGER,
         counted_at TEXT,
+        package_tracking_enabled INTEGER NOT NULL DEFAULT 0,
+        package_size INTEGER NOT NULL DEFAULT 0,
+        package_unit_name TEXT,
+        base_unit_name TEXT,
+        system_sealed_package_count INTEGER NOT NULL DEFAULT 0,
+        system_opened_package_quantity INTEGER NOT NULL DEFAULT 0,
+        counted_sealed_package_count INTEGER,
+        counted_opened_package_quantity INTEGER,
         FOREIGN KEY (session_id) REFERENCES stock_opname_sessions(id) ON DELETE RESTRICT,
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
         FOREIGN KEY (variant_id) REFERENCES product_variants(id) ON DELETE SET NULL
@@ -780,6 +900,38 @@ class AppDatabase {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     ''');
+
+
+    // Bahan habis pakai bengkel: stok terpisah dari spare part dan inventaris aset.
+    batch.execute('''
+      CREATE TABLE workshop_consumables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        unit TEXT NOT NULL DEFAULT 'pcs',
+        stock REAL NOT NULL DEFAULT 0 CHECK(stock >= 0),
+        minimum_stock REAL NOT NULL DEFAULT 0 CHECK(minimum_stock >= 0),
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_workshop_consumables_active ON workshop_consumables(is_active, name)');
+    batch.execute('''
+      CREATE TABLE workshop_consumable_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        consumable_id INTEGER NOT NULL,
+        event_type TEXT NOT NULL CHECK(event_type IN ('purchase', 'usage')),
+        quantity REAL NOT NULL CHECK(quantity > 0),
+        stock_before REAL NOT NULL,
+        stock_after REAL NOT NULL,
+        purchase_cost INTEGER NOT NULL DEFAULT 0 CHECK(purchase_cost >= 0),
+        payment_method TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (consumable_id) REFERENCES workshop_consumables(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_workshop_consumable_events_item ON workshop_consumable_events(consumable_id, created_at DESC, id DESC)');
 
     // Saldo deposit pelanggan: kewajiban kepada pelanggan, bukan omzet.
     batch.execute('''
@@ -947,6 +1099,65 @@ class AppDatabase {
     ''');
     batch.execute('CREATE INDEX idx_service_inspection_order ON service_inspection_items(service_order_id, id)');
 
+
+    // Inventaris aset bengkel; terpisah dari stok barang dagangan.
+    batch.execute('''
+      CREATE TABLE assets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Peralatan Bengkel',
+        brand TEXT,
+        model TEXT,
+        serial_number TEXT,
+        quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0),
+        unit TEXT NOT NULL DEFAULT 'unit',
+        acquired_at TEXT,
+        acquisition_cost INTEGER NOT NULL DEFAULT 0 CHECK(acquisition_cost >= 0),
+        residual_value INTEGER NOT NULL DEFAULT 0 CHECK(residual_value >= 0),
+        useful_life_months INTEGER NOT NULL DEFAULT 0 CHECK(useful_life_months >= 0),
+        depreciation_method TEXT NOT NULL DEFAULT 'straight_line',
+        location TEXT,
+        condition_status TEXT NOT NULL DEFAULT 'good',
+        usage_status TEXT NOT NULL DEFAULT 'available',
+        photo_path TEXT,
+        notes TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        is_sample INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_assets_status ON assets(is_active, category, usage_status, name)');
+    batch.execute('CREATE INDEX idx_assets_code ON assets(asset_code)');
+    batch.execute('''
+      CREATE TABLE asset_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        old_value TEXT,
+        new_value TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_asset_events_asset ON asset_events(asset_id, created_at DESC, id DESC)');
+    batch.execute('''
+      CREATE TABLE asset_maintenance (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id INTEGER NOT NULL,
+        maintenance_type TEXT NOT NULL DEFAULT 'service',
+        service_date TEXT NOT NULL,
+        cost INTEGER NOT NULL DEFAULT 0 CHECK(cost >= 0),
+        next_service_date TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+      )
+    ''');
+    batch.execute('CREATE INDEX idx_asset_maintenance_asset ON asset_maintenance(asset_id, service_date DESC, id DESC)');
+
     await batch.commit(noResult: true);
     await db.execute('''
       CREATE TABLE business_story_history (
@@ -1013,6 +1224,275 @@ class AppDatabase {
     int oldVersion,
     int newVersion,
   ) async {
+
+
+    // Inventaris aset bengkel. Migrasi aditif; transaksi dan stok dagangan tidak disentuh.
+    if (oldVersion < 57) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS assets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'Peralatan Bengkel',
+          brand TEXT,
+          model TEXT,
+          serial_number TEXT,
+          quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0),
+          unit TEXT NOT NULL DEFAULT 'unit',
+          acquired_at TEXT,
+          acquisition_cost INTEGER NOT NULL DEFAULT 0 CHECK(acquisition_cost >= 0),
+          residual_value INTEGER NOT NULL DEFAULT 0 CHECK(residual_value >= 0),
+          useful_life_months INTEGER NOT NULL DEFAULT 0 CHECK(useful_life_months >= 0),
+          depreciation_method TEXT NOT NULL DEFAULT 'straight_line',
+          location TEXT,
+          condition_status TEXT NOT NULL DEFAULT 'good',
+          usage_status TEXT NOT NULL DEFAULT 'available',
+          photo_path TEXT,
+          notes TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(is_active, category, usage_status, name)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_assets_code ON assets(asset_code)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS asset_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_id INTEGER NOT NULL,
+          event_type TEXT NOT NULL,
+          old_value TEXT,
+          new_value TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_asset_events_asset ON asset_events(asset_id, created_at DESC, id DESC)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS asset_maintenance (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_id INTEGER NOT NULL,
+          maintenance_type TEXT NOT NULL DEFAULT 'service',
+          service_date TEXT NOT NULL,
+          cost INTEGER NOT NULL DEFAULT 0 CHECK(cost >= 0),
+          next_service_date TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_asset_maintenance_asset ON asset_maintenance(asset_id, service_date DESC, id DESC)');
+    }
+
+
+    // Bahan habis pakai bengkel. Pembelian dibukukan sebagai biaya operasional;
+    // pemakaian hanya mengurangi stok dan tidak membuat biaya service baru.
+    if (oldVersion < 59) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS workshop_consumables (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          unit TEXT NOT NULL DEFAULT 'pcs',
+          stock REAL NOT NULL DEFAULT 0 CHECK(stock >= 0),
+          minimum_stock REAL NOT NULL DEFAULT 0 CHECK(minimum_stock >= 0),
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_workshop_consumables_active ON workshop_consumables(is_active, name)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS workshop_consumable_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          consumable_id INTEGER NOT NULL,
+          event_type TEXT NOT NULL CHECK(event_type IN ('purchase', 'usage')),
+          quantity REAL NOT NULL CHECK(quantity > 0),
+          stock_before REAL NOT NULL,
+          stock_after REAL NOT NULL,
+          purchase_cost INTEGER NOT NULL DEFAULT 0 CHECK(purchase_cost >= 0),
+          payment_method TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (consumable_id) REFERENCES workshop_consumables(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_workshop_consumable_events_item ON workshop_consumable_events(consumable_id, created_at DESC, id DESC)');
+    }
+
+    // Penanda data contoh inventaris agar contoh dapat dibersihkan tanpa menyentuh data usaha.
+    if (oldVersion < 58) {
+      final assetTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='assets'",
+      );
+      if (assetTable.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(assets)');
+        if (!columns.any((column) => column['name'] == 'is_sample')) {
+          await db.execute(
+            'ALTER TABLE assets ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+      }
+    }
+
+    // Pelacakan kemasan per produk. Migrasi aditif; saldo lama tidak dikonversi otomatis.
+    if (oldVersion < 49) {
+      final productTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'products' LIMIT 1",
+      );
+      if (productTable.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(products)');
+        final names = columns.map((column) => column['name']?.toString()).toSet();
+        final additions = <String, String>{
+          'package_tracking_enabled': 'INTEGER NOT NULL DEFAULT 0',
+          'package_unit_name': 'TEXT',
+          'package_size': 'INTEGER',
+          'base_unit_name': 'TEXT',
+        };
+        for (final entry in additions.entries) {
+          if (!names.contains(entry.key)) {
+            await db.execute('ALTER TABLE products ADD COLUMN ${entry.key} ${entry.value}');
+          }
+        }
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS product_package_containers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            package_size INTEGER NOT NULL CHECK(package_size > 0),
+            quantity_remaining INTEGER NOT NULL CHECK(quantity_remaining >= 0 AND quantity_remaining <= package_size),
+            status TEXT NOT NULL CHECK(status IN ('sealed', 'open', 'empty')),
+            opened_at TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+          )
+        ''');
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_product_package_containers_stock ON product_package_containers(product_id, status, id)');
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS product_package_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            container_id INTEGER,
+            event_type TEXT NOT NULL,
+            quantity INTEGER NOT NULL DEFAULT 0,
+            stock_before INTEGER NOT NULL DEFAULT 0,
+            stock_after INTEGER NOT NULL DEFAULT 0,
+            reference_type TEXT,
+            reference_id INTEGER,
+            notes TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+            FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE SET NULL
+          )
+        ''');
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_product_package_events_product ON product_package_events(product_id, created_at DESC, id DESC)');
+      }
+    }
+
+
+    // Jejak alokasi kemasan untuk transaksi penjualan dan retur.
+    if (oldVersion < 50) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS product_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sale_id INTEGER NOT NULL,
+          sale_item_id INTEGER NOT NULL,
+          container_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK(returned_quantity >= 0 AND returned_quantity <= quantity),
+          opened_by_sale INTEGER NOT NULL DEFAULT 0 CHECK(opened_by_sale IN (0, 1)),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE RESTRICT,
+          FOREIGN KEY (sale_item_id) REFERENCES sale_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_product_package_allocations_sale ON product_package_allocations(sale_id, sale_item_id, id)');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS sale_return_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sale_return_item_id INTEGER NOT NULL,
+          package_allocation_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (sale_return_item_id) REFERENCES sale_return_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (package_allocation_id) REFERENCES product_package_allocations(id) ON DELETE RESTRICT
+        )
+      ''');
+    }
+
+    // Sumber saldo kemasan dari penerimaan pembelian agar pembatalan faktur
+    // dapat membalik wadah hanya jika belum pernah dipakai.
+    if (oldVersion < 51) {
+      final tables = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'product_package_containers' LIMIT 1",
+      );
+      if (tables.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(product_package_containers)');
+        final names = columns.map((column) => column['name']?.toString()).toSet();
+        const additions = <String, String>{
+          'source_purchase_id': 'INTEGER',
+          'source_purchase_item_id': 'INTEGER',
+          'source_quantity': 'INTEGER',
+          'source_status': 'TEXT',
+        };
+        for (final entry in additions.entries) {
+          if (!names.contains(entry.key)) {
+            await db.execute('ALTER TABLE product_package_containers ADD COLUMN ${entry.key} ${entry.value}');
+          }
+        }
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_package_containers_purchase ON product_package_containers(source_purchase_id, source_purchase_item_id)');
+      }
+    }
+
+    // Snapshot wadah fisik yang diretur agar pembatalan dapat memulihkan
+    // status dan jumlah isi wadah secara tepat.
+    if (oldVersion < 52) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS purchase_return_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          return_id INTEGER NOT NULL,
+          return_item_id INTEGER NOT NULL,
+          container_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+          previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (return_id) REFERENCES purchase_returns(id) ON DELETE RESTRICT,
+          FOREIGN KEY (return_item_id) REFERENCES purchase_return_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_purchase_return_package_alloc_return ON purchase_return_package_allocations(return_id, return_item_id)');
+    }
+
+    // Simpan kondisi wadah setelah retur untuk mendeteksi pemakaian lanjutan
+    // sebelum pembatalan retur memulihkan snapshot sebelumnya.
+    if (oldVersion < 53) {
+      await db.execute('ALTER TABLE purchase_return_package_allocations ADD COLUMN expected_quantity_remaining INTEGER NOT NULL DEFAULT 0');
+      await db.execute("ALTER TABLE purchase_return_package_allocations ADD COLUMN expected_status TEXT NOT NULL DEFAULT 'empty'");
+    }
+
+    // Alokasi wadah fisik sparepart servis, terpisah dari alokasi batch HPP.
+    if (oldVersion < 54) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS service_part_package_allocations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          service_order_item_id INTEGER NOT NULL,
+          container_id INTEGER NOT NULL,
+          quantity INTEGER NOT NULL CHECK(quantity > 0),
+          previous_quantity_remaining INTEGER NOT NULL CHECK(previous_quantity_remaining >= 0),
+          previous_status TEXT NOT NULL CHECK(previous_status IN ('sealed', 'open', 'empty')),
+          previous_opened_at TEXT,
+          expected_quantity_remaining INTEGER NOT NULL CHECK(expected_quantity_remaining >= 0),
+          expected_status TEXT NOT NULL CHECK(expected_status IN ('sealed', 'open', 'empty')),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (service_order_item_id) REFERENCES service_order_items(id) ON DELETE RESTRICT,
+          FOREIGN KEY (container_id) REFERENCES product_package_containers(id) ON DELETE RESTRICT
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_service_part_package_alloc_item ON service_part_package_allocations(service_order_item_id, id)');
+    }
 
     // Checklist pemeriksaan per nota servis; migrasi aditif, nota lama tetap utuh.
     if (oldVersion < 47) {
@@ -2089,6 +2569,47 @@ class AppDatabase {
       await db.execute('CREATE INDEX IF NOT EXISTS idx_sync_outbox_entity ON sync_outbox(entity_type, entity_id, created_at)');
     }
 
+    // Snapshot kemasan utuh/terbuka pada stok opname; migrasi aditif.
+    if (oldVersion < 55) {
+      final tableRows = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='stock_opname_items'",
+      );
+      if (tableRows.isNotEmpty) {
+        final columns = await db.rawQuery('PRAGMA table_info(stock_opname_items)');
+        final names = columns.map((column) => column['name']).toSet();
+        const additions = <String, String>{
+          'package_tracking_enabled': 'INTEGER NOT NULL DEFAULT 0',
+          'package_size': 'INTEGER NOT NULL DEFAULT 0',
+          'package_unit_name': 'TEXT',
+          'base_unit_name': 'TEXT',
+          'system_sealed_package_count': 'INTEGER NOT NULL DEFAULT 0',
+          'system_opened_package_quantity': 'INTEGER NOT NULL DEFAULT 0',
+          'counted_sealed_package_count': 'INTEGER',
+          'counted_opened_package_quantity': 'INTEGER',
+        };
+        for (final entry in additions.entries) {
+          if (!names.contains(entry.key)) {
+            await db.execute('ALTER TABLE stock_opname_items ADD COLUMN ${entry.key} ${entry.value}');
+          }
+        }
+      }
+    }
+
+    // Simpan identitas varian pada item penjualan agar stok dan HPP tidak
+    // tercampur dengan produk induk. Migrasi tetap aditif untuk data lama.
+    if (oldVersion < 56) {
+      final tables = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='sale_items'",
+      )).map((row) => row['name']?.toString()).toSet();
+      if (tables.contains('sale_items')) {
+        final columns = await db.rawQuery('PRAGMA table_info(sale_items)');
+        final names = columns.map((column) => column['name']).toSet();
+        if (!names.contains('variant_id')) {
+          await db.execute('ALTER TABLE sale_items ADD COLUMN variant_id INTEGER');
+        }
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_variant ON sale_items(variant_id)');
+      }
+    }
 
   }
 

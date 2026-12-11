@@ -25,8 +25,14 @@ class PurchaseReturnRepository {
     AuthSession.instance.requireAdmin('Fitur ini hanya dapat diakses Admin.');
     final db = await _db;
     return db.rawQuery('''
-      SELECT pi.id AS purchase_item_id, pi.product_id, pi.product_name,
+      SELECT pi.id AS purchase_item_id, pi.product_id, pi.variant_id, pi.product_name,
         pi.quantity AS purchased_quantity, pi.quantity_received AS received_quantity, pi.unit_cost,
+        CASE WHEN pi.variant_id IS NULL THEN COALESCE(pr.package_tracking_enabled, 0) ELSE 0 END AS package_tracking_enabled,
+        CASE WHEN pi.variant_id IS NULL THEN COALESCE(pr.package_size, 0) ELSE 0 END AS package_size,
+        COALESCE(pr.package_unit_name, '') AS package_unit_name,
+        COALESCE(pr.base_unit_name, '') AS base_unit_name,
+        COALESCE((SELECT COUNT(*) FROM product_package_containers pc WHERE pc.source_purchase_id = pi.purchase_id AND pc.source_purchase_item_id = pi.id AND pc.status = 'sealed'), 0) AS source_sealed_packages,
+        COALESCE((SELECT SUM(pc.quantity_remaining) FROM product_package_containers pc WHERE pc.source_purchase_id = pi.purchase_id AND pc.source_purchase_item_id = pi.id AND pc.status = 'open'), 0) AS source_open_quantity,
         COALESCE((SELECT SUM(pri.quantity)
           FROM purchase_return_items pri
           JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
@@ -36,6 +42,7 @@ class PurchaseReturnRepository {
           JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
           WHERE pri.purchase_item_id = pi.id AND pr.status = 'active'), 0), 0) AS returnable_quantity
       FROM purchase_items pi
+      LEFT JOIN products pr ON pr.id = pi.product_id
       WHERE pi.purchase_id = ?
       ORDER BY pi.id
     ''', [purchaseId]);
@@ -293,6 +300,7 @@ class PurchaseReturnRepository {
     required int purchaseId,
     required String returnNumber,
     required Map<int, int> quantities,
+    Map<int, Map<String, int>> packageBreakdowns = const {},
     String? notes,
   }) async {
     AuthSession.instance.requireAdmin('Fitur ini hanya dapat diakses Admin.');
@@ -336,9 +344,6 @@ class PurchaseReturnRepository {
           where: 'id = ? AND purchase_id = ?', whereArgs: [entry.key, purchaseId], limit: 1);
         if (itemRows.isEmpty) throw StateError('Barang tidak sesuai dengan faktur pembelian.');
         final item = itemRows.first;
-        if (item['variant_id'] != null) {
-          throw StateError('Retur pembelian untuk varian belum tersedia. Stok varian tidak diubah agar pencatatan tetap akurat.');
-        }
         final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
         final returnedRows = await txn.rawQuery('''
           SELECT COALESCE(SUM(pri.quantity), 0) AS total
@@ -368,14 +373,34 @@ class PurchaseReturnRepository {
             (lineSubtotal * (alreadyReturned + quantity) + orderedQuantity ~/ 2) ~/ orderedQuantity;
         final returnSubtotal = nextReturnedValue - previousReturnedValue;
         final productId = item['product_id'] as int?;
+        var sealedPackages = 0;
+        var looseQuantity = 0;
+        if (productId != null && item['variant_id'] == null) {
+          final productRows = await txn.query('products', columns: ['package_tracking_enabled', 'package_size'], where: 'id = ?', whereArgs: [productId], limit: 1);
+          final tracked = productRows.isNotEmpty && (productRows.first['package_tracking_enabled'] as num?)?.toInt() == 1;
+          if (tracked) {
+            final breakdown = packageBreakdowns[entry.key];
+            if (breakdown == null) throw StateError('Pilih jumlah kemasan utuh dan barang lepas untuk ${item['product_name']}.');
+            sealedPackages = breakdown['sealedPackages'] ?? 0;
+            looseQuantity = breakdown['looseQuantity'] ?? 0;
+            final packageSize = (productRows.first['package_size'] as num?)?.toInt() ?? 0;
+            if (sealedPackages < 0 || looseQuantity < 0 || sealedPackages * packageSize + looseQuantity != quantity) {
+              throw StateError('Rincian retur ${item['product_name']} harus sama dengan jumlah retur ($quantity).');
+            }
+            if (packageSize <= 0) throw StateError('Ukuran kemasan ${item['product_name']} tidak valid.');
+          }
+        }
         total += returnSubtotal;
         selected.add({
           'purchase_item_id': entry.key,
           'product_id': productId,
+          'variant_id': item['variant_id'],
           'product_name': item['product_name'],
           'quantity': quantity,
           'unit_cost': unitCost,
           'subtotal': returnSubtotal,
+          'sealed_packages': sealedPackages,
+          'loose_quantity': looseQuantity,
         });
       }
       if (selected.isEmpty) throw ArgumentError('Jumlah retur harus lebih dari nol.');
@@ -390,7 +415,13 @@ class PurchaseReturnRepository {
 
       for (final item in selected) {
         final returnItemId = await txn.insert('purchase_return_items', {
-          ...item,
+          'purchase_item_id': item['purchase_item_id'],
+          'product_id': item['product_id'],
+          'variant_id': item['variant_id'],
+          'product_name': item['product_name'],
+          'quantity': item['quantity'],
+          'unit_cost': item['unit_cost'],
+          'subtotal': item['subtotal'],
           'purchase_return_id': returnId,
           // Isi eksplisit agar database hasil migrasi lama tidak meninggalkan
           // NULL yang dikhususkan untuk retur historis sebelum versi 34.
@@ -398,30 +429,94 @@ class PurchaseReturnRepository {
         });
         final productId = item['product_id'] as int?;
         if (productId == null) continue;
-        final products = await txn.query('products',
-          columns: ['stock', 'track_stock', 'purchase_price'],
-          where: 'id = ?', whereArgs: [productId], limit: 1);
-        if (products.isEmpty || (products.first['track_stock'] as int? ?? 1) != 1) continue;
+        final variantId = (item['variant_id'] as num?)?.toInt();
+        final ownerTable = variantId == null ? 'products' : 'product_variants';
+        final owners = await txn.query(ownerTable,
+          columns: variantId == null
+              ? ['stock', 'track_stock', 'purchase_price', 'package_tracking_enabled']
+              : ['stock', 'track_stock', 'purchase_price'],
+          where: 'id = ?', whereArgs: [variantId ?? productId], limit: 1);
+        if (owners.isEmpty) throw StateError('Produk/varian retur tidak ditemukan.');
+        if ((owners.first['track_stock'] as num?)?.toInt() != 1) continue;
+        final isPackageTracked = variantId == null &&
+            (owners.first['package_tracking_enabled'] as num?)?.toInt() == 1;
         await txn.update(
           'purchase_return_items',
           {'stock_deducted': 1},
           where: 'id = ?',
           whereArgs: [returnItemId],
         );
-        final before = products.first['stock'] as int? ?? 0;
+        final before = (owners.first['stock'] as num?)?.toInt() ?? 0;
         final quantity = item['quantity'] as int;
         if (before < quantity) {
           throw StateError('Stok ${item['product_name']} tidak cukup untuk retur. Stok tersedia: $before.');
         }
+
         final after = before - quantity;
+        if (isPackageTracked) {
+          final sealedCount = (item['sealed_packages'] as num?)?.toInt() ?? 0;
+          var looseRemaining = (item['loose_quantity'] as num?)?.toInt() ?? 0;
+          final packageRows = await txn.query('products', columns: ['package_size'], where: 'id = ?', whereArgs: [productId], limit: 1);
+          final packageSize = (packageRows.first['package_size'] as num?)?.toInt() ?? 0;
+          final now = DateTime.now().toIso8601String();
+          for (var index = 0; index < sealedCount; index++) {
+            final containers = await txn.query('product_package_containers',
+              where: "product_id = ? AND source_purchase_id = ? AND source_purchase_item_id = ? AND status = 'sealed' AND quantity_remaining = ?",
+              whereArgs: [productId, purchaseId, item['purchase_item_id'], packageSize],
+              orderBy: 'created_at ASC, id ASC', limit: 1);
+            if (containers.isEmpty) throw StateError('Kemasan utuh asal faktur tidak cukup untuk retur ${item['product_name']}.');
+            final container = containers.first;
+            final containerId = (container['id'] as num).toInt();
+            await txn.update('product_package_containers', {'quantity_remaining': 0, 'status': 'empty'}, where: 'id = ?', whereArgs: [containerId]);
+            await txn.insert('purchase_return_package_allocations', {
+              'return_id': returnId, 'return_item_id': returnItemId, 'container_id': containerId,
+              'quantity': packageSize, 'previous_quantity_remaining': packageSize, 'previous_status': 'sealed',
+              'expected_quantity_remaining': 0, 'expected_status': 'empty', 'created_at': now,
+            });
+            await txn.insert('product_package_events', {
+              'product_id': productId, 'container_id': containerId, 'event_type': 'purchase_return_sealed',
+              'quantity': packageSize, 'stock_before': before, 'stock_after': after,
+              'reference_type': 'purchase_return', 'reference_id': returnId,
+              'notes': 'Retur satu kemasan utuh dari faktur ${purchase.first['invoice_number']}.', 'created_at': now,
+            });
+          }
+          while (looseRemaining > 0) {
+            final containers = await txn.query('product_package_containers',
+              where: "product_id = ? AND source_purchase_id = ? AND source_purchase_item_id = ? AND status = 'open' AND quantity_remaining > 0",
+              whereArgs: [productId, purchaseId, item['purchase_item_id']],
+              orderBy: 'created_at ASC, id ASC', limit: 1);
+            if (containers.isEmpty) throw StateError('Isi kemasan terbuka dari faktur asal tidak cukup untuk retur ${item['product_name']}.');
+            final container = containers.first;
+            final containerId = (container['id'] as num).toInt();
+            final previousQuantity = (container['quantity_remaining'] as num).toInt();
+            final take = previousQuantity < looseRemaining ? previousQuantity : looseRemaining;
+            final nextQuantity = previousQuantity - take;
+            final nextStatus = nextQuantity == 0 ? 'empty' : 'open';
+            await txn.update('product_package_containers', {'quantity_remaining': nextQuantity, 'status': nextStatus}, where: 'id = ?', whereArgs: [containerId]);
+            await txn.insert('purchase_return_package_allocations', {
+              'return_id': returnId, 'return_item_id': returnItemId, 'container_id': containerId,
+              'quantity': take, 'previous_quantity_remaining': previousQuantity, 'previous_status': 'open',
+              'expected_quantity_remaining': nextQuantity, 'expected_status': nextStatus, 'created_at': now,
+            });
+            await txn.insert('product_package_events', {
+              'product_id': productId, 'container_id': containerId, 'event_type': 'purchase_return_loose',
+              'quantity': take, 'stock_before': before, 'stock_after': after,
+              'reference_type': 'purchase_return', 'reference_id': returnId,
+              'notes': 'Retur barang lepas dari kemasan terbuka faktur ${purchase.first['invoice_number']}.', 'created_at': now,
+            });
+            looseRemaining -= take;
+          }
+        }
         var batchRemaining = quantity;
+        final variantFilter = variantId == null ? 'variant_id IS NULL' : 'variant_id = ?';
+        final ownerArgs = variantId == null ? <Object?>[productId] : <Object?>[productId, variantId];
         final sourceBatches = await txn.query(
           'inventory_cost_batches',
-          where: 'product_id = ? AND variant_id IS NULL AND purchase_item_id = ? AND quantity_remaining > 0',
-          whereArgs: [productId, item['purchase_item_id']],
+          where: 'product_id = ? AND $variantFilter AND purchase_item_id = ? AND quantity_remaining > 0',
+          whereArgs: [...ownerArgs, item['purchase_item_id']],
           orderBy: 'received_at ASC, id ASC',
         );
-        final batches = sourceBatches.isNotEmpty
+        final batches = variantId != null || isPackageTracked || sourceBatches.isNotEmpty
             ? sourceBatches
             : await txn.query(
                 'inventory_cost_batches',
@@ -465,22 +560,23 @@ class PurchaseReturnRepository {
             SELECT COALESCE(SUM(quantity_remaining), 0) AS quantity,
               COALESCE(SUM(quantity_remaining * unit_cost), 0) AS value
             FROM inventory_cost_batches
-            WHERE product_id = ? AND variant_id IS NULL AND quantity_remaining > 0
-          ''', [productId]);
+            WHERE product_id = ? AND $variantFilter AND quantity_remaining > 0
+          ''', ownerArgs);
           final remainingQty = (totals.first['quantity'] as num?)?.toInt() ?? 0;
           final remainingValue = (totals.first['value'] as num?)?.toInt() ?? 0;
           if (remainingQty > 0) {
-            await txn.update('products', {
+            await txn.update(ownerTable, {
               'purchase_price': (remainingValue / remainingQty).round(),
-            }, where: 'id = ?', whereArgs: [productId]);
+            }, where: 'id = ?', whereArgs: [variantId ?? productId]);
           }
         }
-        await txn.update('products', {
+        await txn.update(ownerTable, {
           'stock': after,
           'updated_at': DateTime.now().toIso8601String(),
-        }, where: 'id = ?', whereArgs: [productId]);
+        }, where: 'id = ?', whereArgs: [variantId ?? productId]);
         await txn.insert('stock_movements', {
           'product_id': productId,
+          'variant_id': variantId,
           'movement_type': 'out',
           'quantity': quantity,
           'stock_before': before,
@@ -539,6 +635,12 @@ class PurchaseReturnRepository {
         whereArgs: [returnId],
         orderBy: 'id ASC',
       );
+      final packageAllocations = await txn.query(
+        'purchase_return_package_allocations',
+        where: 'return_id = ?',
+        whereArgs: [returnId],
+        orderBy: 'id ASC',
+      );
       final returnItems = await txn.query(
         'purchase_return_items',
         where: 'purchase_return_id = ?',
@@ -550,6 +652,16 @@ class PurchaseReturnRepository {
         if (itemId != null) returnItemById[itemId] = item;
       }
       final allocationByItem = <int, int>{};
+      final packageAllocationByItem = <int, int>{};
+      for (final allocation in packageAllocations) {
+        final itemId = (allocation['return_item_id'] as num?)?.toInt();
+        final quantity = (allocation['quantity'] as num?)?.toInt() ?? 0;
+        final containerId = (allocation['container_id'] as num?)?.toInt();
+        if (itemId == null || containerId == null || quantity <= 0 || !returnItemById.containsKey(itemId)) {
+          throw StateError('Alokasi wadah retur tidak valid. Pembatalan dihentikan.');
+        }
+        packageAllocationByItem[itemId] = (packageAllocationByItem[itemId] ?? 0) + quantity;
+      }
       for (final allocation in allocations) {
         final itemId = (allocation['return_item_id'] as num?)?.toInt();
         final batchId = (allocation['batch_id'] as num?)?.toInt();
@@ -563,14 +675,17 @@ class PurchaseReturnRepository {
         final productId = (returnItem['product_id'] as num?)?.toInt();
         final batches = await txn.query(
           'inventory_cost_batches',
-          columns: ['product_id'],
+          columns: ['product_id', 'variant_id', 'purchase_item_id'],
           where: 'id = ?',
           whereArgs: [batchId],
           limit: 1,
         );
-        if (productId == null ||
-            batches.isEmpty ||
-            (batches.first['product_id'] as num?)?.toInt() != productId) {
+        final variantId = (returnItem['variant_id'] as num?)?.toInt();
+        if (productId == null || batches.isEmpty ||
+            (batches.first['product_id'] as num?)?.toInt() != productId ||
+            (batches.first['variant_id'] as num?)?.toInt() != variantId ||
+            (batches.first['purchase_item_id'] as num?)?.toInt() !=
+                (returnItem['purchase_item_id'] as num?)?.toInt()) {
           throw StateError(
             'Batch alokasi tidak sesuai dengan produk retur. Pembatalan dihentikan.',
           );
@@ -583,56 +698,55 @@ class PurchaseReturnRepository {
       // keputusan apakah stok perlu dikembalikan.
       final stockMovements = await txn.query(
         'stock_movements',
-        columns: ['product_id', 'movement_type', 'quantity'],
+        columns: ['product_id', 'variant_id', 'movement_type', 'quantity'],
         where: 'reference_type = ? AND reference_id = ?',
         whereArgs: ['purchase_return', returnId],
       );
-      final recordedOutByProduct = <int, int>{};
+      final recordedOutByOwner = <String, int>{};
       for (final movement in stockMovements) {
         if (movement['movement_type']?.toString() != 'out') {
           throw StateError('Riwayat pergerakan stok retur tidak valid. Pembatalan dihentikan.');
         }
         final productId = (movement['product_id'] as num?)?.toInt();
+        final variantId = (movement['variant_id'] as num?)?.toInt();
         final quantity = (movement['quantity'] as num?)?.toInt() ?? 0;
-        if (productId == null || quantity <= 0) {
-          throw StateError('Detail pergerakan stok retur tidak valid. Pembatalan dihentikan.');
-        }
-        recordedOutByProduct[productId] =
-            (recordedOutByProduct[productId] ?? 0) + quantity;
+        if (productId == null || quantity <= 0) throw StateError('Detail pergerakan stok retur tidak valid. Pembatalan dihentikan.');
+        final key = '$productId:${variantId ?? 'product'}';
+        recordedOutByOwner[key] = (recordedOutByOwner[key] ?? 0) + quantity;
       }
-
-      final expectedByProduct = <int, int>{};
+      final expectedByOwner = <String, Map<String, Object?>>{};
       for (final item in returnItems) {
         final productId = (item['product_id'] as num?)?.toInt();
+        final variantId = (item['variant_id'] as num?)?.toInt();
         final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
         final stockDeducted = (item['stock_deducted'] as num?)?.toInt();
-        // NULL = data lama tanpa snapshot; verifikasi wajib lewat movement history.
         if (productId != null && quantity > 0 && stockDeducted != 0) {
-          expectedByProduct[productId] =
-              (expectedByProduct[productId] ?? 0) + quantity;
+          final key = '$productId:${variantId ?? 'product'}';
+          final owner = expectedByOwner.putIfAbsent(key, () => {'product_id': productId, 'variant_id': variantId, 'quantity': 0});
+          owner['quantity'] = (owner['quantity'] as int) + quantity;
         }
       }
-
-      for (final productId in recordedOutByProduct.keys) {
-        if (!expectedByProduct.containsKey(productId)) {
+      for (final key in recordedOutByOwner.keys) {
+        if (!expectedByOwner.containsKey(key)) {
           throw StateError(
             'Riwayat stok retur memuat produk yang tidak ada pada detail retur. Pembatalan dihentikan.',
           );
         }
       }
 
-      final restoreByProduct = <int, int>{};
-      for (final entry in expectedByProduct.entries) {
-        final productId = entry.key;
-        final expectedQuantity = entry.value;
-        final recordedQuantity = recordedOutByProduct[productId];
+      final restoreByOwner = <String, Map<String, Object?>>{};
+      for (final entry in expectedByOwner.entries) {
+        final key = entry.key;
+        final owner = entry.value;
+        final expectedQuantity = owner['quantity'] as int;
+        final recordedQuantity = recordedOutByOwner[key];
         if (recordedQuantity != null) {
           if (recordedQuantity != expectedQuantity) {
             throw StateError(
               'Riwayat stok retur tidak sesuai dengan detail barang. Pembatalan dihentikan untuk menjaga stok.',
             );
           }
-          restoreByProduct[productId] = recordedQuantity;
+          restoreByOwner[key] = {...owner, 'quantity': recordedQuantity};
           continue;
         }
 
@@ -651,9 +765,19 @@ class PurchaseReturnRepository {
         final stockWasDeducted = productId != null &&
             (stockDeducted == 1 ||
                 (stockDeducted == null &&
-                    restoreByProduct.containsKey(productId)));
+                    restoreByOwner.containsKey('$productId:${(item['variant_id'] as num?)?.toInt() ?? 'product'}')));
         final allocatedQuantity =
             itemId == null ? 0 : (allocationByItem[itemId] ?? 0);
+        final packageAllocatedQuantity = itemId == null ? 0 : (packageAllocationByItem[itemId] ?? 0);
+        final productRows = productId == null || item['variant_id'] != null ? <Map<String, Object?>>[] : await txn.query(
+          'products', columns: ['package_tracking_enabled'], where: 'id = ?', whereArgs: [productId], limit: 1);
+        final packageTracked = productRows.isNotEmpty && (productRows.first['package_tracking_enabled'] as num?)?.toInt() == 1;
+        if (packageTracked && packageAllocatedQuantity != expected) {
+          throw StateError('Alokasi wadah retur tidak lengkap. Pembatalan dihentikan untuk menjaga stok fisik.');
+        }
+        if (!packageTracked && packageAllocatedQuantity > 0) {
+          throw StateError('Alokasi wadah ditemukan untuk produk tanpa pelacakan kemasan. Pembatalan dihentikan.');
+        }
         if (stockWasDeducted && allocatedQuantity != expected) {
           throw StateError(
             'Alokasi batch retur tidak lengkap. Pembatalan otomatis dihentikan untuk menjaga stok.',
@@ -665,34 +789,70 @@ class PurchaseReturnRepository {
           );
         }
       }
-      if (allocations.isEmpty && restoreByProduct.isNotEmpty) {
+      if (allocations.isEmpty && restoreByOwner.isNotEmpty) {
         throw StateError(
           'Retur ini dibuat sebelum pencatatan alokasi batch tersedia. Pembatalan otomatis tidak aman; stok perlu diaudit terlebih dahulu.',
         );
       }
-      for (final entry in restoreByProduct.entries) {
-        final products = await txn.query(
-          'products',
-          columns: ['stock'],
-          where: 'id = ?',
-          whereArgs: [entry.key],
-          limit: 1,
-        );
-        if (products.isEmpty) throw StateError('Produk retur tidak ditemukan.');
-        final before = (products.first['stock'] as num?)?.toInt() ?? 0;
-        final after = before + entry.value;
-        await txn.update('products', {
-          'stock': after,
-          'updated_at': DateTime.now().toIso8601String(),
-        }, where: 'id = ?', whereArgs: [entry.key]);
+      for (final allocation in packageAllocations) {
+        final containerId = (allocation['container_id'] as num).toInt();
+        final expectedQuantity = (allocation['expected_quantity_remaining'] as num).toInt();
+        final expectedStatus = allocation['expected_status']?.toString();
+        final containers = await txn.query('product_package_containers', where: 'id = ?', whereArgs: [containerId], limit: 1);
+        if (containers.isEmpty || (containers.first['quantity_remaining'] as num?)?.toInt() != expectedQuantity || containers.first['status']?.toString() != expectedStatus) {
+          throw StateError('Wadah retur sudah berubah setelah retur dibuat. Pembatalan ditolak agar tidak mengembalikan stok dua kali.');
+        }
+        final returnEvents = await txn.query('product_package_events',
+          columns: ['id'],
+          where: "container_id = ? AND reference_type = 'purchase_return' AND reference_id = ?",
+          whereArgs: [containerId, returnId],
+          orderBy: 'id DESC',
+          limit: 1);
+        if (returnEvents.isEmpty) {
+          throw StateError('Riwayat event retur wadah tidak ditemukan. Pembatalan dihentikan.');
+        }
+        final laterEvents = await txn.query('product_package_events',
+          columns: ['id'],
+          where: 'container_id = ? AND id > ?',
+          whereArgs: [containerId, returnEvents.first['id']],
+          limit: 1);
+        if (laterEvents.isNotEmpty) {
+          throw StateError('Wadah sudah memiliki aktivitas setelah retur. Batalkan aktivitas berikutnya terlebih dahulu sebelum membatalkan retur ini.');
+        }
+      }
+      for (final allocation in packageAllocations) {
+        final containerId = (allocation['container_id'] as num).toInt();
+        final previousQuantity = (allocation['previous_quantity_remaining'] as num).toInt();
+        final previousStatus = allocation['previous_status']?.toString();
+        final container = (await txn.query('product_package_containers', where: 'id = ?', whereArgs: [containerId], limit: 1)).first;
+        final productId = (container['product_id'] as num).toInt();
+        final before = (container['quantity_remaining'] as num).toInt();
+        await txn.update('product_package_containers', {'quantity_remaining': previousQuantity, 'status': previousStatus}, where: 'id = ?', whereArgs: [containerId]);
+        await txn.insert('product_package_events', {
+          'product_id': productId, 'container_id': containerId,
+          'event_type': 'purchase_return_cancelled',
+          'quantity': (allocation['quantity'] as num).toInt(),
+          'stock_before': before, 'stock_after': previousQuantity,
+          'reference_type': 'purchase_return_cancel', 'reference_id': returnId,
+          'notes': 'Pemulihan wadah karena pembatalan retur: $note',
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      }
+      for (final entry in restoreByOwner.entries) {
+        final productId = entry.value['product_id'] as int;
+        final variantId = entry.value['variant_id'] as int?;
+        final quantity = entry.value['quantity'] as int;
+        final table = variantId == null ? 'products' : 'product_variants';
+        final owners = await txn.query(table, columns: ['stock'], where: 'id = ?', whereArgs: [variantId ?? productId], limit: 1);
+        if (owners.isEmpty) throw StateError('Produk/varian retur tidak ditemukan.');
+        final before = (owners.first['stock'] as num?)?.toInt() ?? 0;
+        final after = before + quantity;
+        await txn.update(table, {'stock': after, 'updated_at': DateTime.now().toIso8601String()},
+          where: 'id = ?', whereArgs: [variantId ?? productId]);
         await txn.insert('stock_movements', {
-          'product_id': entry.key,
-          'movement_type': 'in',
-          'quantity': entry.value,
-          'stock_before': before,
-          'stock_after': after,
-          'reference_type': 'purchase_return_cancel',
-          'reference_id': returnId,
+          'product_id': productId, 'variant_id': variantId, 'movement_type': 'in',
+          'quantity': quantity, 'stock_before': before, 'stock_after': after,
+          'reference_type': 'purchase_return_cancel', 'reference_id': returnId,
           'notes': 'Pembatalan retur ${row['return_number']}: $note',
         });
       }
@@ -716,20 +876,22 @@ class PurchaseReturnRepository {
           ? 'weighted_average'
           : settingRows.first['setting_value']?.toString();
       if (method == 'weighted_average') {
-        for (final productId in restoreByProduct.keys) {
+        for (final owner in restoreByOwner.values) {
+          final productId = owner['product_id'] as int;
+          final variantId = owner['variant_id'] as int?;
+          final table = variantId == null ? 'products' : 'product_variants';
+          final filter = variantId == null ? 'variant_id IS NULL' : 'variant_id = ?';
+          final args = variantId == null ? <Object?>[productId] : <Object?>[productId, variantId];
           final totals = await txn.rawQuery('''
             SELECT COALESCE(SUM(quantity_remaining), 0) AS quantity,
               COALESCE(SUM(quantity_remaining * unit_cost), 0) AS value
             FROM inventory_cost_batches
-            WHERE product_id = ? AND variant_id IS NULL AND quantity_remaining > 0
-          ''', [productId]);
+            WHERE product_id = ? AND $filter AND quantity_remaining > 0
+          ''', args);
           final quantity = (totals.first['quantity'] as num?)?.toInt() ?? 0;
           final value = (totals.first['value'] as num?)?.toInt() ?? 0;
-          if (quantity > 0) {
-            await txn.update('products', {
-              'purchase_price': (value / quantity).round(),
-            }, where: 'id = ?', whereArgs: [productId]);
-          }
+          if (quantity > 0) await txn.update(table, {'purchase_price': (value / quantity).round()},
+            where: 'id = ?', whereArgs: [variantId ?? productId]);
         }
       }
       await txn.update('purchase_returns', {

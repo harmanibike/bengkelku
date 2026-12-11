@@ -259,15 +259,38 @@ class ReportRepository {
       ) refunds ON refunds.return_id = pr.id
       LEFT JOIN (
         SELECT pri.purchase_return_id,
-          SUM(CASE WHEN prod.id IS NOT NULL AND COALESCE(prod.track_stock, 0) = 1
-            AND COALESCE(alloc.allocated_quantity, 0) != pri.quantity
-            THEN 1 ELSE 0 END) AS issue_count
+          SUM(CASE
+            WHEN (
+              (pri.variant_id IS NOT NULL AND
+                (variant.id IS NULL OR COALESCE(variant.track_stock, 0) = 1))
+              OR
+              (pri.variant_id IS NULL AND prod.id IS NOT NULL AND COALESCE(prod.track_stock, 0) = 1)
+            )
+            AND (
+              COALESCE(alloc.allocated_quantity, 0) != pri.quantity
+              OR COALESCE(alloc.source_mismatch_count, 0) > 0
+            )
+            THEN 1 ELSE 0 END) AS issue_count,
+          SUM(CASE
+            WHEN pri.variant_id IS NOT NULL AND variant.id IS NULL
+            THEN 1 ELSE 0 END) AS missing_variant_count
         FROM purchase_return_items pri
         LEFT JOIN products prod ON prod.id = pri.product_id
+        LEFT JOIN product_variants variant
+          ON variant.id = pri.variant_id AND variant.product_id = pri.product_id
         LEFT JOIN (
-          SELECT return_item_id, SUM(quantity) AS allocated_quantity
-          FROM purchase_return_batch_allocations
-          GROUP BY return_item_id
+          SELECT allocation.return_item_id,
+            SUM(allocation.quantity) AS allocated_quantity,
+            SUM(CASE
+              WHEN batch.id IS NULL
+                OR batch.product_id != item.product_id
+                OR COALESCE(batch.variant_id, -1) != COALESCE(item.variant_id, -1)
+                OR COALESCE(batch.purchase_item_id, -1) != COALESCE(item.purchase_item_id, -1)
+              THEN 1 ELSE 0 END) AS source_mismatch_count
+          FROM purchase_return_batch_allocations allocation
+          JOIN purchase_return_items item ON item.id = allocation.return_item_id
+          LEFT JOIN inventory_cost_batches batch ON batch.id = allocation.batch_id
+          GROUP BY allocation.return_item_id
         ) alloc ON alloc.return_item_id = pri.id
         GROUP BY pri.purchase_return_id
       ) batch_issues ON batch_issues.purchase_return_id = pr.id
@@ -277,6 +300,7 @@ class ReportRepository {
           OR pr.credit_applied != COALESCE(credits.applied_total, 0)
           OR pr.refund_received != COALESCE(refunds.cash_refund, 0)
           OR COALESCE(batch_issues.issue_count, 0) > 0
+          OR COALESCE(batch_issues.missing_variant_count, 0) > 0
           OR pr.credit_applied + pr.refund_received > pr.total_amount
         )
         AND (
@@ -339,9 +363,27 @@ class ReportRepository {
       LIMIT 50
     ''', [from, until, from, until]);
 
+    // Stok produk induk dan varian adalah dua pool terpisah.
+    // Keduanya harus masuk hitungan peringatan stok menipis.
     final lowStock = await db.rawQuery('''
-      SELECT COUNT(*) AS total FROM products
-      WHERE is_active = 1 AND track_stock = 1 AND stock <= minimum_stock
+      SELECT COUNT(*) AS total
+      FROM (
+        SELECT p.id AS item_id
+        FROM products p
+        WHERE p.is_active = 1
+          AND p.track_stock = 1
+          AND p.stock <= p.minimum_stock
+
+        UNION ALL
+
+        SELECT v.id AS item_id
+        FROM product_variants v
+        JOIN products p ON p.id = v.product_id
+        WHERE p.is_active = 1
+          AND v.is_active = 1
+          AND v.track_stock = 1
+          AND v.stock <= v.minimum_stock
+      )
     ''');
 
     final categories = await db.rawQuery('''
@@ -481,7 +523,8 @@ class ReportRepository {
           COALESCE(p.sku, '') AS sku,
           p.name AS product_name,
           COALESCE(p.category, 'Lainnya') AS category,
-          p.unit AS unit,
+          CASE WHEN p.package_tracking_enabled = 1
+            THEN COALESCE(p.base_unit_name, p.unit) ELSE p.unit END AS unit,
           p.stock AS stock,
           p.purchase_price AS fallback_unit_cost,
           CASE
@@ -489,7 +532,12 @@ class ReportRepository {
               THEN COALESCE(b.batch_value, 0) + (p.stock - COALESCE(b.batch_qty, 0)) * p.purchase_price
             ELSE COALESCE(b.batch_value, 0)
           END AS cost_value,
-          p.stock * p.selling_price AS selling_value
+          p.stock * p.selling_price AS selling_value,
+          COALESCE(p.package_tracking_enabled, 0) AS package_tracking_enabled,
+          COALESCE(pc.sealed_count, 0) AS sealed_package_count,
+          COALESCE(pc.opened_quantity, 0) AS opened_package_quantity,
+          COALESCE(p.package_size, 0) AS package_size,
+          COALESCE(p.package_unit_name, '') AS package_unit_name
         FROM products p
         LEFT JOIN (
           SELECT product_id, SUM(quantity_remaining) AS batch_qty,
@@ -498,6 +546,13 @@ class ReportRepository {
           WHERE quantity_remaining > 0 AND variant_id IS NULL
           GROUP BY product_id
         ) b ON b.product_id = p.id
+        LEFT JOIN (
+          SELECT product_id,
+            SUM(CASE WHEN status = 'sealed' THEN 1 ELSE 0 END) AS sealed_count,
+            SUM(CASE WHEN status = 'open' THEN quantity_remaining ELSE 0 END) AS opened_quantity
+          FROM product_package_containers
+          GROUP BY product_id
+        ) pc ON pc.product_id = p.id
         WHERE p.is_active = 1 AND p.track_stock = 1
 
         UNION ALL
@@ -517,7 +572,12 @@ class ReportRepository {
               THEN COALESCE(b.batch_value, 0) + (v.stock - COALESCE(b.batch_qty, 0)) * v.purchase_price
             ELSE COALESCE(b.batch_value, 0)
           END AS cost_value,
-          v.stock * v.selling_price AS selling_value
+          v.stock * v.selling_price AS selling_value,
+          0 AS package_tracking_enabled,
+          0 AS sealed_package_count,
+          0 AS opened_package_quantity,
+          0 AS package_size,
+          '' AS package_unit_name
         FROM product_variants v
         JOIN products p ON p.id = v.product_id
         LEFT JOIN (

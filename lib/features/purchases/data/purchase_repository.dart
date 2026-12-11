@@ -7,22 +7,54 @@ import '../../../core/auth/auth_session.dart';
 class PurchaseRepository {
   Future<Database> get _db => AppDatabase.instance.database;
 
-  Future<List<Map<String, Object?>>> getPurchases({String keyword = ''}) async {
+  Future<List<Map<String, Object?>>> getPurchases({
+    String keyword = '',
+    String? paymentStatus,
+    String? receivingStatus,
+    DateTime? fromDate,
+    DateTime? toDate,
+  }) async {
     AuthSession.instance.requireAdmin('Fitur pembelian hanya dapat diakses Admin.');
     final db = await _db;
     final term = keyword.trim();
     return db.rawQuery('''
       SELECT p.*, s.name AS supplier_name
       FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id
-      WHERE ? = '' OR p.invoice_number LIKE ? OR s.name LIKE ? OR COALESCE(p.marketplace, '') LIKE ? OR COALESCE(p.order_number, '') LIKE ? OR COALESCE(p.tracking_number, '') LIKE ?
+      WHERE (? = '' OR p.invoice_number LIKE ? OR s.name LIKE ?
+        OR COALESCE(p.marketplace, '') LIKE ?
+        OR COALESCE(p.order_number, '') LIKE ?
+        OR COALESCE(p.tracking_number, '') LIKE ?
+        OR EXISTS (
+          SELECT 1 FROM purchase_items pi
+          WHERE pi.purchase_id = p.id AND pi.product_name LIKE ?
+        ))
+        AND (? IS NULL OR p.payment_status = ?)
+        AND (? IS NULL OR p.receiving_status = ?)
+        AND (? IS NULL OR substr(p.purchase_date, 1, 10) >= ?)
+        AND (? IS NULL OR substr(p.purchase_date, 1, 10) <= ?)
       ORDER BY p.purchase_date DESC, p.id DESC
-    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%', '%$term%']);
+    ''', [term, '%$term%', '%$term%', '%$term%', '%$term%', '%$term%', '%$term%',
+      paymentStatus, paymentStatus, receivingStatus, receivingStatus,
+      fromDate == null ? null : _dateKey(fromDate), fromDate == null ? null : _dateKey(fromDate),
+      toDate == null ? null : _dateKey(toDate), toDate == null ? null : _dateKey(toDate)]);
   }
+
+  String _dateKey(DateTime value) => '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
 
   Future<List<Map<String, Object?>>> getPurchaseItems(int purchaseId) async {
     AuthSession.instance.requireAdmin('Fitur pembelian hanya dapat diakses Admin.');
     final db = await _db;
-    return db.query('purchase_items', where: 'purchase_id = ?', whereArgs: [purchaseId], orderBy: 'id ASC');
+    return db.rawQuery('''
+      SELECT pi.*,
+        CASE WHEN pi.variant_id IS NULL THEN p.package_tracking_enabled ELSE 0 END AS package_tracking_enabled,
+        p.package_unit_name, p.package_size, p.base_unit_name, p.unit AS product_unit,
+        CASE WHEN pi.variant_id IS NULL THEN p.selling_price ELSE v.selling_price END AS current_selling_price
+      FROM purchase_items pi
+      LEFT JOIN products p ON p.id = pi.product_id
+      LEFT JOIN product_variants v ON v.id = pi.variant_id AND v.product_id = pi.product_id
+      WHERE pi.purchase_id = ?
+      ORDER BY pi.id ASC
+    ''', [purchaseId]);
   }
 
   Future<List<Map<String, Object?>>> getPurchasePayments(int purchaseId) async {
@@ -216,6 +248,8 @@ class PurchaseRepository {
   Future<void> receivePurchaseItems({
     required int purchaseId,
     required Map<int, int> receivedQuantities,
+    Map<int, Map<String, int>>? packageBreakdowns,
+    Map<int, int>? sellingPrices,
     DateTime? receivedAt,
   }) async {
     AuthSession.instance.requireAdmin('Penerimaan pembelian hanya dapat dilakukan Admin.');
@@ -253,6 +287,17 @@ class PurchaseRepository {
           throw StateError('Jumlah diterima melebihi pesanan untuk ${item['product_name']}. Sisa: ${ordered - received}.');
         }
       }
+      final extraBreakdownIds = (packageBreakdowns?.keys.toSet() ?? <int>{})
+          .difference(receivedQuantities.keys.toSet());
+      if (extraBreakdownIds.isNotEmpty) {
+        throw ArgumentError('Rincian kemasan hanya boleh diberikan untuk barang yang diterima.');
+      }
+      final extraSellingPriceIds = (sellingPrices?.keys.toSet() ?? <int>{})
+          .difference(receivedQuantities.keys.toSet());
+      if (extraSellingPriceIds.isNotEmpty ||
+          (sellingPrices?.values.any((price) => price < 0) ?? false)) {
+        throw ArgumentError('Harga jual hanya boleh diisi dengan nilai nol atau lebih untuk barang yang diterima.');
+      }
       final timestamp = (receivedAt ?? DateTime.now()).toIso8601String();
       final settingRows = await txn.query('app_settings',
         columns: ['setting_value'], where: 'setting_key = ?',
@@ -284,7 +329,7 @@ class PurchaseRepository {
         }, where: 'id = ?', whereArgs: [entry.key]);
         if (productId == null) continue;
         final products = await txn.query('products',
-          columns: ['stock', 'track_stock', 'purchase_price', 'is_active'],
+          columns: ['stock', 'track_stock', 'purchase_price', 'is_active', 'package_tracking_enabled', 'package_size'],
           where: 'id = ?', whereArgs: [productId], limit: 1);
         if (products.isEmpty || (products.first['is_active'] as num?)?.toInt() != 1) {
           throw StateError('Produk penerimaan tidak ditemukan atau tidak aktif.');
@@ -301,6 +346,12 @@ class PurchaseRepository {
           owner = variants.first;
           table = 'product_variants';
           ownerId = variantId;
+        }
+        if (sellingPrices?.containsKey(entry.key) == true) {
+          await txn.update(table, {
+            'selling_price': sellingPrices![entry.key],
+            'updated_at': timestamp,
+          }, where: 'id = ?', whereArgs: [ownerId]);
         }
         if ((owner['track_stock'] as num?)?.toInt() != 1) continue;
         final before = (owner['stock'] as num?)?.toInt() ?? 0;
@@ -353,6 +404,91 @@ class PurchaseRepository {
           'notes': 'Penerimaan pembelian ${purchase['invoice_number']}',
           'created_at': timestamp,
         });
+
+        // Pelacakan kemasan hanya berlaku pada produk induk, bukan varian.
+        // Penerimaan harus menyebutkan jumlah kemasan utuh dan barang lepas;
+        // sistem tidak menebak kondisi fisik dari kuantitas invoice.
+        if (variantId == null &&
+            (owner['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          final packageSize = (owner['package_size'] as num?)?.toInt() ?? 0;
+          final breakdown = packageBreakdowns?[entry.key];
+          if (packageSize <= 0 || breakdown == null) {
+            throw StateError('Rincian kemasan wajib diisi untuk produk ${item['product_name']}.');
+          }
+          final sealedPackages = breakdown['sealedPackages'];
+          final looseQuantity = breakdown['looseQuantity'];
+          if (sealedPackages == null || looseQuantity == null ||
+              sealedPackages < 0 || looseQuantity < 0 ||
+              sealedPackages * packageSize + looseQuantity != quantity) {
+            throw StateError('Jumlah kemasan utuh dan barang lepas harus sama dengan jumlah diterima untuk ${item['product_name']}.');
+          }
+          final ledgerRows = await txn.rawQuery(
+            'SELECT COALESCE(SUM(quantity_remaining), 0) AS total FROM product_package_containers WHERE product_id = ?',
+            [productId],
+          );
+          final physicalBefore = (ledgerRows.first['total'] as num?)?.toInt() ?? 0;
+          if (physicalBefore != before) {
+            throw StateError('Ledger kemasan produk ${item['product_name']} tidak cocok dengan stok sebelum penerimaan ($physicalBefore/$before). Rekonsiliasi dahulu.');
+          }
+          for (var index = 0; index < sealedPackages; index++) {
+            final containerId = await txn.insert('product_package_containers', {
+              'product_id': productId,
+              'package_size': packageSize,
+              'quantity_remaining': packageSize,
+              'status': 'sealed',
+              'source_purchase_id': purchaseId,
+              'source_purchase_item_id': entry.key,
+              'source_quantity': packageSize,
+              'source_status': 'sealed',
+              'created_at': timestamp,
+              'updated_at': timestamp,
+            });
+            await txn.insert('product_package_events', {
+              'product_id': productId, 'container_id': containerId,
+              'event_type': 'purchase_receipt_sealed', 'quantity': packageSize,
+              'stock_before': before, 'stock_after': after,
+              'reference_type': 'purchase', 'reference_id': purchaseId,
+              'notes': 'Kemasan utuh dari faktur ${purchase['invoice_number']}.',
+              'created_at': timestamp,
+            });
+          }
+          var looseRemaining = looseQuantity;
+          while (looseRemaining > 0) {
+            final looseInContainer = looseRemaining < packageSize ? looseRemaining : packageSize;
+            final containerId = await txn.insert('product_package_containers', {
+              'product_id': productId,
+              'package_size': packageSize,
+              'quantity_remaining': looseInContainer,
+              'status': 'open',
+              'opened_at': timestamp,
+              'source_purchase_id': purchaseId,
+              'source_purchase_item_id': entry.key,
+              'source_quantity': looseInContainer,
+              'source_status': 'open',
+              'created_at': timestamp,
+              'updated_at': timestamp,
+            });
+            await txn.insert('product_package_events', {
+              'product_id': productId, 'container_id': containerId,
+              'event_type': 'purchase_receipt_loose', 'quantity': looseInContainer,
+              'stock_before': before, 'stock_after': after,
+              'reference_type': 'purchase', 'reference_id': purchaseId,
+              'notes': 'Barang lepas dari faktur ${purchase['invoice_number']}.',
+              'created_at': timestamp,
+            });
+            looseRemaining -= looseInContainer;
+          }
+          final ledgerAfterRows = await txn.rawQuery(
+            'SELECT COALESCE(SUM(quantity_remaining), 0) AS total FROM product_package_containers WHERE product_id = ?',
+            [productId],
+          );
+          final physicalAfter = (ledgerAfterRows.first['total'] as num?)?.toInt() ?? 0;
+          if (physicalAfter != after) {
+            throw StateError('Ledger kemasan tidak cocok setelah penerimaan ($physicalAfter/$after). Transaksi dibatalkan.');
+          }
+        } else if (variantId == null && packageBreakdowns?.containsKey(entry.key) == true) {
+          throw StateError('Rincian kemasan hanya berlaku untuk produk dengan pelacakan kemasan aktif.');
+        }
       }
       final allItems = await txn.query('purchase_items',
         columns: ['quantity', 'quantity_received'], where: 'purchase_id = ?', whereArgs: [purchaseId]);
@@ -511,6 +647,50 @@ class PurchaseRepository {
           movementQuantities.entries.any((entry) => batchQuantities[entry.key] != entry.value)) {
         throw StateError('Riwayat mutasi stok dan batch biaya tidak cocok. Audit stok manual diperlukan sebelum pembatalan.');
       }
+      // Pastikan wadah yang berasal dari faktur ini belum pernah dipakai.
+      // Pembatalan tidak boleh menghapus riwayat kemasan yang sudah dialokasikan.
+      final sourceContainers = await txn.query(
+        'product_package_containers',
+        where: 'source_purchase_id = ?',
+        whereArgs: [purchaseId],
+        orderBy: 'id ASC',
+      );
+      final trackedPurchaseItems = await txn.rawQuery('''
+        SELECT pi.id, pi.product_id, pi.quantity_received
+        FROM purchase_items pi
+        JOIN products p ON p.id = pi.product_id
+        WHERE pi.purchase_id = ?
+          AND pi.variant_id IS NULL
+          AND p.package_tracking_enabled = 1
+          AND pi.quantity_received > 0
+      ''', [purchaseId]);
+      for (final item in trackedPurchaseItems) {
+        final itemId = (item['id'] as num).toInt();
+        final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
+        final sourceQuantity = sourceContainers
+            .where((container) =>
+                (container['source_purchase_item_id'] as num?)?.toInt() == itemId)
+            .fold<int>(0, (sum, container) =>
+                sum + ((container['source_quantity'] as num?)?.toInt() ?? 0));
+        if (sourceQuantity != received) {
+          throw StateError('Riwayat kemasan untuk barang faktur ini tidak lengkap. Pembatalan otomatis dihentikan agar saldo fisik tidak rusak.');
+        }
+      }
+      for (final container in sourceContainers) {
+        final allocations = await txn.query(
+          'product_package_allocations',
+          columns: ['id'],
+          where: 'container_id = ?',
+          whereArgs: [container['id']],
+          limit: 1,
+        );
+        if (allocations.isNotEmpty ||
+            container['status']?.toString() != container['source_status']?.toString() ||
+            (container['quantity_remaining'] as num?)?.toInt() !=
+                (container['source_quantity'] as num?)?.toInt()) {
+          throw StateError('Kemasan dari faktur ini sudah dibuka, dipakai, atau dialokasikan. Batalkan penggunaan/retur terkait terlebih dahulu; faktur tidak dibatalkan otomatis.');
+        }
+      }
       final grouped = <String, Map<String, Object?>>{};
       for (final batch in batches) {
         final received = (batch['quantity_received'] as num?)?.toInt() ?? 0;
@@ -526,6 +706,56 @@ class PurchaseRepository {
             'product_id': productId, 'variant_id': variantId, 'quantity': 0,
           });
           group['quantity'] = (group['quantity'] as int) + received;
+        }
+      }
+      // Wadah yang belum tersentuh dapat dihapus dari saldo aktif; event historis
+      // tetap dipertahankan (container_id menjadi NULL melalui ON DELETE SET NULL).
+      if (sourceContainers.isNotEmpty) {
+        final sourceByProduct = <int, int>{};
+        for (final container in sourceContainers) {
+          final productId = (container['product_id'] as num).toInt();
+          sourceByProduct[productId] = (sourceByProduct[productId] ?? 0) +
+              ((container['source_quantity'] as num?)?.toInt() ?? 0);
+        }
+        for (final entry in sourceByProduct.entries) {
+          final products = await txn.query('products',
+            columns: ['stock', 'package_tracking_enabled'],
+            where: 'id = ?', whereArgs: [entry.key], limit: 1);
+          if (products.isEmpty ||
+              (products.first['package_tracking_enabled'] as num?)?.toInt() != 1) {
+            throw StateError('Konfigurasi pelacakan kemasan berubah; pembatalan dihentikan.');
+          }
+          final before = (products.first['stock'] as num?)?.toInt() ?? 0;
+          final physicalRows = await txn.rawQuery(
+            'SELECT COALESCE(SUM(quantity_remaining), 0) AS total FROM product_package_containers WHERE product_id = ?',
+            [entry.key],
+          );
+          final physicalBefore = (physicalRows.first['total'] as num?)?.toInt() ?? 0;
+          if (physicalBefore != before || entry.value > before) {
+            throw StateError('Stok fisik kemasan tidak cocok dengan stok sistem sebelum pembatalan.');
+          }
+          await txn.delete('product_package_containers',
+            where: 'source_purchase_id = ? AND product_id = ?',
+            whereArgs: [purchaseId, entry.key]);
+          final afterRows = await txn.rawQuery(
+            'SELECT COALESCE(SUM(quantity_remaining), 0) AS total FROM product_package_containers WHERE product_id = ?',
+            [entry.key],
+          );
+          final physicalAfter = (afterRows.first['total'] as num?)?.toInt() ?? 0;
+          if (physicalAfter != before - entry.value) {
+            throw StateError('Pembalikan ledger kemasan gagal direkonsiliasi.');
+          }
+          await txn.insert('product_package_events', {
+            'product_id': entry.key,
+            'event_type': 'purchase_receipt_cancelled',
+            'quantity': entry.value,
+            'stock_before': before,
+            'stock_after': before - entry.value,
+            'reference_type': 'purchase_cancel',
+            'reference_id': purchaseId,
+            'notes': 'Membalik penerimaan faktur: $note',
+            'created_at': DateTime.now().toIso8601String(),
+          });
         }
       }
       for (final batch in batches) {

@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/package-stock-foundation
   workflow_dispatch:
 
 permissions:
@@ -45,7 +46,7 @@ jobs:
         run: flutter pub get
 
       - name: Format changed files
-        run: dart format lib/features/purchases/presentation/purchases_page.dart test/features/service_cancellation_reconciliation_test.dart
+        run: dart format lib/features/purchases/presentation/purchases_page.dart test/features/service_cancellation_reconciliation_test.dart lib/features/consumables/data/workshop_consumables_repository.dart lib/features/consumables/presentation/workshop_consumables_page.dart test/features/workshop_consumables_repository_test.dart
 
       - name: Analyze Flutter project
         run: flutter analyze --no-fatal-infos

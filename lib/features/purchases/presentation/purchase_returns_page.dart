@@ -342,6 +342,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
     int? purchaseId = purchases.first['id'] as int;
     var itemsFuture = _repository.getReturnableItems(purchaseId);
     final quantities = <int, int>{};
+    final packageBreakdowns = <int, Map<String, int>>{};
     final notes = TextEditingController();
     final result = await showDialog<Map<String, Object?>>(
       context: context,
@@ -369,6 +370,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                       setDialogState(() {
                         purchaseId = value;
                         quantities.clear();
+                        packageBreakdowns.clear();
                         itemsFuture = _repository.getReturnableItems(value);
                       });
                     },
@@ -394,40 +396,97 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                           final returned = item['returned_quantity'] as int? ?? 0;
                           final available = item['returnable_quantity'] as int? ?? 0;
                           final current = quantities[id] ?? 0;
+                          final isVariant = item['variant_id'] != null;
+                          final tracked = !isVariant && (item['package_tracking_enabled'] as num?)?.toInt() == 1;
+                          final packageSize = (item['package_size'] as num?)?.toInt() ?? 0;
+                          final sealedAvailable = (item['source_sealed_packages'] as num?)?.toInt() ?? 0;
+                          final looseAvailable = (item['source_open_quantity'] as num?)?.toInt() ?? 0;
+                          final breakdown = packageBreakdowns[id] ?? const <String, int>{};
+                          final sealedCurrent = breakdown['sealedPackages'] ?? 0;
+                          final looseCurrent = breakdown['looseQuantity'] ?? 0;
                           return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 5),
-                            child: Row(
+                            padding: const EdgeInsets.symmetric(vertical: 7),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                Text(item['product_name'] as String? ?? '-',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                Text('Pesanan $bought • Diterima $received • Sudah retur $returned • Bisa retur $available',
+                                  style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                                if (tracked) ...[
+                                  const SizedBox(height: 5),
+                                  Text('Asal faktur ini: $sealedAvailable kemasan utuh • $looseAvailable barang lepas',
+                                    style: const TextStyle(fontSize: 10, color: Colors.blueGrey)),
+                                  Row(
                                     children: [
-                                      Text(item['product_name'] as String? ?? '-',
-                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                                      Text('Pesanan $bought • Diterima $received • Sudah retur $returned • Bisa retur $available',
-                                        style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                                      Expanded(
+                                        child: TextFormField(
+                                          key: ValueKey('return-sealed-$id-$available'),
+                                          initialValue: sealedCurrent == 0 ? '' : sealedCurrent.toString(),
+                                          keyboardType: TextInputType.number,
+                                          decoration: InputDecoration(
+                                            labelText: 'Utuh (${item['package_unit_name'] ?? 'kemasan'})',
+                                            helperText: 'Isi $packageSize',
+                                            isDense: true,
+                                            border: const OutlineInputBorder(),
+                                          ),
+                                          onChanged: (value) {
+                                            final sealed = int.tryParse(value) ?? 0;
+                                            setDialogState(() {
+                                              packageBreakdowns[id] = {'sealedPackages': sealed, 'looseQuantity': looseCurrent};
+                                              quantities[id] = sealed * packageSize + looseCurrent;
+                                            });
+                                          },
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: TextFormField(
+                                          key: ValueKey('return-loose-$id-$available'),
+                                          initialValue: looseCurrent == 0 ? '' : looseCurrent.toString(),
+                                          keyboardType: TextInputType.number,
+                                          decoration: InputDecoration(
+                                            labelText: 'Lepas (${item['base_unit_name'] ?? 'pcs'})',
+                                            helperText: 'Maks. $looseAvailable',
+                                            isDense: true,
+                                            border: const OutlineInputBorder(),
+                                          ),
+                                          onChanged: (value) {
+                                            final loose = int.tryParse(value) ?? 0;
+                                            setDialogState(() {
+                                              packageBreakdowns[id] = {'sealedPackages': sealedCurrent, 'looseQuantity': loose};
+                                              quantities[id] = sealedCurrent * packageSize + loose;
+                                            });
+                                          },
+                                        ),
+                                      ),
                                     ],
                                   ),
-                                ),
-                                SizedBox(
-                                  width: 68,
-                                  child: TextFormField(
-                                    key: ValueKey('return-$id-$available'),
-                                    initialValue: current == 0 ? '' : current.toString(),
-                                    keyboardType: TextInputType.number,
-                                    textAlign: TextAlign.center,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Retur',
-                                      hintText: '0',
-                                      isDense: true,
-                                      border: OutlineInputBorder(),
+                                  Text('Total retur: $current ${item['base_unit_name'] ?? 'pcs'}',
+                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+                                ] else
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: SizedBox(
+                                      width: 82,
+                                      child: TextFormField(
+                                        key: ValueKey('return-$id-$available'),
+                                        initialValue: current == 0 ? '' : current.toString(),
+                                        keyboardType: TextInputType.number,
+                                        textAlign: TextAlign.center,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Retur',
+                                          hintText: '0',
+                                          isDense: true,
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        onChanged: (value) {
+                                          final parsed = int.tryParse(value) ?? 0;
+                                          quantities[id] = parsed.clamp(0, available).toInt();
+                                        },
+                                      ),
                                     ),
-                                    onChanged: (value) {
-                                      final parsed = int.tryParse(value) ?? 0;
-                                      quantities[id] = parsed.clamp(0, available).toInt();
-                                    },
                                   ),
-                                ),
                               ],
                             ),
                           );
@@ -459,6 +518,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
                   Navigator.pop(dialogContext, {
                     'purchase_id': purchaseId,
                     'quantities': selected,
+                    'package_breakdowns': Map<int, Map<String, int>>.from(packageBreakdowns),
                     'notes': notes.text,
                   });
                 }
@@ -477,6 +537,7 @@ class _PurchaseReturnsPageState extends State<PurchaseReturnsPage> {
         purchaseId: result['purchase_id'] as int,
         returnNumber: number,
         quantities: result['quantities'] as Map<int, int>,
+        packageBreakdowns: result['package_breakdowns'] as Map<int, Map<String, int>>? ?? const {},
         notes: result['notes'] as String?,
       );
       await _reload();

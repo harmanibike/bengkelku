@@ -5,6 +5,8 @@ import '../data/excel_report_export_service.dart';
 import '../../purchases/presentation/purchase_reports_page.dart';
 import 'tip_report_page.dart';
 import 'inventory_valuation_page.dart';
+import 'balance_sheet_page.dart';
+import '../../assets/presentation/asset_inventory_page.dart';
 
 class ReportsPage extends StatefulWidget {
   const ReportsPage({super.key});
@@ -138,6 +140,38 @@ class _ReportsPageState extends State<ReportsPage> {
                           ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.share_outlined),
                       onTap: _exporting ? null : _exportExcel,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFE8F5E9),
+                        child: Icon(Icons.account_balance_outlined, color: Color(0xFF2E7D32)),
+                      ),
+                      title: const Text('Neraca', style: TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: const Text('Posisi aset, kewajiban, dan modal usaha pada hari ini'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const BalanceSheetPage()),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFFFF3E0),
+                        child: Icon(Icons.home_repair_service_outlined, color: Color(0xFFEF6C00)),
+                      ),
+                      title: const Text('Inventaris Aset', style: TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: const Text('Peralatan bengkel, perlengkapan, lokasi, kondisi, dan riwayat perawatan'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const AssetInventoryPage()),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),

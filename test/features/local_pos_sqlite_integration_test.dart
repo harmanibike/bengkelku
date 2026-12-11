@@ -22,8 +22,10 @@ import 'package:bengkelku_pos/features/purchases/data/purchase_return_repository
 import 'package:bengkelku_pos/features/purchases/data/purchase_repository.dart';
 import 'package:bengkelku_pos/features/reports/data/cashbook_repository.dart';
 import 'package:bengkelku_pos/features/reports/data/report_repository.dart';
+import 'package:bengkelku_pos/features/assets/data/asset_inventory_repository.dart';
 import 'package:bengkelku_pos/features/receivables/data/receivable_repository.dart';
 import 'package:bengkelku_pos/features/products/data/product_repository.dart';
+import 'package:bengkelku_pos/features/products/data/product_package_stock_repository.dart';
 import 'package:bengkelku_pos/features/products/data/stock_opname_repository.dart';
 
 void main() {
@@ -977,6 +979,61 @@ void main() {
     expect(sessions.single['status'], 'applied');
   });
 
+  test('stock opname counts and adjusts variant stock independently', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Opname Varian',
+      'selling_price': 20000,
+      'purchase_price': 9000,
+      'stock': 0,
+      'track_stock': 0,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Varian Opname A',
+      'selling_price': 25000,
+      'purchase_price': 12000,
+      'stock': 5,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'batch_code': 'VAR-OPN-AWAL',
+      'quantity_received': 5,
+      'quantity_remaining': 5,
+      'unit_cost': 12000,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+
+    final opname = StockOpnameRepository();
+    final sessionId = await opname.createSession();
+    final items = await opname.getItems(sessionId);
+    expect(items, hasLength(1));
+    expect(items.single['variant_id'], variantId);
+    expect(items.single['system_quantity'], 5);
+    await opname.setCount(items.single['id'] as int, 7);
+    await opname.applySession(sessionId);
+
+    expect((await db.query('product_variants',
+      columns: ['stock'], where: 'id = ?', whereArgs: [variantId])).single['stock'], 7);
+    expect((await db.query('products',
+      columns: ['stock'], where: 'id = ?', whereArgs: [productId])).single['stock'], 0);
+    final adjustment = await db.query('inventory_cost_batches',
+      where: 'variant_id = ? AND batch_code = ?',
+      whereArgs: [variantId, 'OPN-$sessionId-V$variantId']);
+    expect(adjustment.single['quantity_remaining'], 2);
+    expect(adjustment.single['unit_cost'], 12000);
+    final movement = await db.query('stock_movements',
+      where: "reference_type = 'stock_opname' AND reference_id = ?",
+      whereArgs: [sessionId]);
+    expect(movement, hasLength(1));
+    expect(movement.single['variant_id'], variantId);
+    expect(movement.single['quantity'], 2);
+  });
+
   test('stock opname refuses to overwrite stock changed during counting', () async {
     final db = await AppDatabase.instance.database;
     final productId = await db.insert('products', {
@@ -1048,6 +1105,108 @@ void main() {
     await expectLater(
       DatabaseBackupService().createBackup(),
       throwsA(isA<StateError>()),
+    );
+  });
+
+  test('tracked package inventory valuation uses base units and does not double count containers', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Rantai Gross Valuasi',
+      'selling_price': 200,
+      'purchase_price': 90,
+      'stock': 154,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'quantity_received': 154,
+      'quantity_remaining': 154,
+      'unit_cost': 100,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 10,
+      confirmPhysicalCount: true,
+    );
+
+    final items = await ReportRepository().getCurrentStockValuationItems();
+    final item = items.singleWhere((row) => row['product_id'] == productId);
+    expect(item['stock'], 154);
+    expect(item['unit'], 'biji');
+    expect(item['cost_value'], 15400);
+    expect(item['sealed_package_count'], 1);
+    expect(item['opened_package_quantity'], 10);
+    expect(item['package_size'], 144);
+  });
+
+  test('database backup restores package ledger and exact stock reconciliation', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Backup Kemasan',
+      'selling_price': 20000,
+      'purchase_price': 10000,
+      'stock': 10,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+
+    final backupService = DatabaseBackupService();
+    final backup = await backupService.createBackup();
+    final currentDb = await AppDatabase.instance.database;
+    final container = (await currentDb.query(
+      'product_package_containers',
+      where: 'product_id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    )).single;
+    await currentDb.update(
+      'product_package_containers',
+      {'quantity_remaining': 4, 'status': 'open'},
+      where: 'id = ?',
+      whereArgs: [container['id']],
+    );
+    await currentDb.update(
+      'products',
+      {'stock': 4},
+      where: 'id = ?',
+      whereArgs: [productId],
+    );
+
+    final safetyCopyPath = await backupService.restoreBackup(backup.path);
+    expect(await File(safetyCopyPath).exists(), isTrue);
+
+    final restoredDb = await AppDatabase.instance.database;
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(summary['stock'], 10);
+    expect(summary['sealed_package_count'], 1);
+    expect(summary['opened_package_quantity'], 0);
+    expect(summary['physical_quantity'], 10);
+    expect(summary['is_reconciled'], isTrue);
+    expect(
+      await restoredDb.query(
+        'product_package_events',
+        where: 'product_id = ?',
+        whereArgs: [productId],
+      ),
+      hasLength(1),
+    );
+    expect(
+      (await restoredDb.rawQuery('PRAGMA integrity_check')).single.values.first,
+      'ok',
     );
   });
 
@@ -2988,6 +3147,140 @@ void main() {
   });
 
 
+  test('variant purchase return deducts and restores only its variant stock and cost batch', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Retur Varian Uji'});
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Retur Varian',
+      'purchase_price': 10000,
+      'selling_price': 20000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran A',
+      'purchase_price': 15000,
+      'selling_price': 25000,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final otherVariantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran B',
+      'purchase_price': 7000,
+      'selling_price': 12000,
+      'stock': 7,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'INV-UJI-RETUR-VARIAN',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'variant_id': variantId,
+        'product_name': 'Produk Induk Retur Varian - Ukuran A',
+        'quantity': 4,
+        'unit_cost': 15000,
+        'discount': 0,
+      }],
+    );
+    final historyByVariantName = await purchases.getPurchases(
+      keyword: 'Ukuran A',
+    );
+    expect(historyByVariantName.map((row) => row['id']), contains(purchaseId));
+
+    final purchaseItem = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId])).single;
+    final purchaseItemId = purchaseItem['id'] as int;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {purchaseItemId: 4},
+    );
+    final otherBatchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': otherVariantId,
+      'quantity_received': 7,
+      'quantity_remaining': 7,
+      'unit_cost': 7000,
+      'received_at': DateTime(2026, 1, 1).toIso8601String(),
+    });
+    final sourceBatch = (await db.query('inventory_cost_batches',
+      where: 'purchase_item_id = ?', whereArgs: [purchaseItemId])).single;
+
+    final returns = PurchaseReturnRepository();
+    final returnId = await returns.createReturn(
+      purchaseId: purchaseId,
+      returnNumber: 'PR-UJI-RETUR-VARIAN',
+      quantities: {purchaseItemId: 2},
+    );
+    final returnedItem = (await db.query('purchase_return_items',
+      where: 'purchase_return_id = ?', whereArgs: [returnId])).single;
+    expect(returnedItem['variant_id'], variantId);
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 2);
+    expect((await db.query('products',
+      where: 'id = ?', whereArgs: [productId])).single['stock'], 0);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 2);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [otherBatchId])).single['quantity_remaining'], 7);
+    expect((await db.query('stock_movements',
+      where: "reference_type = 'purchase_return' AND reference_id = ?", whereArgs: [returnId])).single['variant_id'], variantId);
+
+    final audit = await ReportRepository().getSummary(
+      start: DateTime.now().subtract(const Duration(days: 1)),
+      end: DateTime.now().add(const Duration(days: 1)),
+    );
+    expect(audit['purchase_return_audit_issues'], isEmpty);
+
+    await expectLater(
+      returns.createReturn(
+        purchaseId: purchaseId,
+        returnNumber: 'PR-UJI-RETUR-VARIAN-LEBIH',
+        quantities: {purchaseItemId: 3},
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(await db.query('purchase_returns'), hasLength(1));
+
+    await returns.cancelReturn(returnId: returnId, reason: 'Uji pemulihan retur varian');
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 4);
+    expect((await db.query('products',
+      where: 'id = ?', whereArgs: [productId])).single['stock'], 0);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 4);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [otherBatchId])).single['quantity_remaining'], 7);
+    expect((await db.query('stock_movements',
+      where: "reference_type = 'purchase_return_cancel' AND reference_id = ?", whereArgs: [returnId])).single['variant_id'], variantId);
+
+    final fullReturnId = await returns.createReturn(
+      purchaseId: purchaseId,
+      returnNumber: 'PR-UJI-RETUR-VARIAN-FULL',
+      quantities: {purchaseItemId: 4},
+    );
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 0);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 0);
+    await returns.cancelReturn(
+      returnId: fullReturnId,
+      reason: 'Uji pembatalan retur penuh varian',
+    );
+    expect((await db.query('product_variants',
+      where: 'id = ?', whereArgs: [variantId])).single['stock'], 4);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [sourceBatch['id']])).single['quantity_remaining'], 4);
+    expect((await db.query('inventory_cost_batches',
+      where: 'id = ?', whereArgs: [otherBatchId])).single['quantity_remaining'], 7);
+  });
+
   test('cancelling parent purchase return recalculates cost without variant batches', () async {
     final db = await AppDatabase.instance.database;
     final supplierId = await db.insert('suppliers', {
@@ -3163,5 +3456,860 @@ void main() {
     expect(product['stock'], 5);
     expect(batch['quantity_remaining'], 5);
   });
+
+
+  test('tracked product purchase receipt records sealed packages and loose quantity', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Kemasan Uji'});
+    final productId = await db.insert('products', {
+      'name': 'Rantai Gross Uji',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 0,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'PO-PACKAGE-RECEIPT-001',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'product_name': 'Rantai Gross Uji',
+        'quantity': 154,
+        'unit_cost': 100,
+        'discount': 0,
+      }],
+    );
+    final item = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {item['id'] as int: 154},
+      packageBreakdowns: {
+        item['id'] as int: {'sealedPackages': 1, 'looseQuantity': 10},
+      },
+    );
+
+    final product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(product['stock'], 154);
+    expect(summary['sealed_package_count'], 1);
+    expect(summary['opened_package_quantity'], 10);
+    expect(summary['physical_quantity'], 154);
+    expect(summary['is_reconciled'], isTrue);
+    expect(await db.query('product_package_containers',
+      where: 'source_purchase_id = ?', whereArgs: [purchaseId]), hasLength(2));
+
+    await purchases.cancelPurchase(
+      purchaseId: purchaseId,
+      reason: 'Uji pembatalan penerimaan kemasan',
+    );
+    final afterCancel = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    expect(afterCancel['stock'], 0);
+    expect(await db.query('product_package_containers',
+      where: 'source_purchase_id = ?', whereArgs: [purchaseId]), isEmpty);
+    final cancelEvents = await db.query('product_package_events',
+      where: "reference_type = 'purchase_cancel' AND reference_id = ?",
+      whereArgs: [purchaseId]);
+    expect(cancelEvents, hasLength(1));
+    final finalSummary = await ProductPackageStockRepository().getSummary(productId);
+    expect(finalSummary['physical_quantity'], 0);
+    expect(finalSummary['is_reconciled'], isTrue);
+  });
+
+  test('tracked product receipt rejects a package breakdown that does not match received quantity', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Kemasan Uji 2'});
+    final productId = await db.insert('products', {
+      'name': 'Kabel Rem Uji',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 0,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'PO-PACKAGE-RECEIPT-002',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'product_name': 'Kabel Rem Uji',
+        'quantity': 10,
+        'unit_cost': 100,
+        'discount': 0,
+      }],
+    );
+    final item = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+
+    await expectLater(
+      purchases.receivePurchaseItems(
+        purchaseId: purchaseId,
+        receivedQuantities: {item['id'] as int: 10},
+        packageBreakdowns: {
+          item['id'] as int: {'sealedPackages': 1, 'looseQuantity': 10},
+        },
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    final product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    final updatedItem = (await db.query('purchase_items',
+      where: 'id = ?', whereArgs: [item['id']], limit: 1)).single;
+    expect(product['stock'], 0);
+    expect(updatedItem['quantity_received'], 0);
+    expect(await db.query('product_package_containers',
+      where: 'source_purchase_id = ?', whereArgs: [purchaseId]), isEmpty);
+    expect(await db.query('inventory_cost_batches',
+      where: 'purchase_id = ?', whereArgs: [purchaseId]), isEmpty);
+  });
+
+  test('tracked purchase cancellation rejects package containers already used in a sale', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Kemasan Uji 3'});
+    final productId = await db.insert('products', {
+      'name': 'Kampas Rem Gross Uji',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'gross',
+      packageSize: 144,
+      baseUnitName: 'biji',
+      sealedPackageCount: 0,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'PO-PACKAGE-RECEIPT-003',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'product_name': 'Kampas Rem Gross Uji',
+        'quantity': 10,
+        'unit_cost': 100,
+        'discount': 0,
+      }],
+    );
+    final item = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {item['id'] as int: 10},
+      packageBreakdowns: {
+        item['id'] as int: {'sealedPackages': 0, 'looseQuantity': 10},
+      },
+    );
+    await SaleRepository().checkout(
+      items: [{'product_id': productId, 'quantity': 1, 'unit_price': 200}],
+      paid: 200,
+    );
+
+    await expectLater(
+      purchases.cancelPurchase(
+        purchaseId: purchaseId,
+        reason: 'Tidak boleh menghapus kemasan yang telah terpakai',
+      ),
+      throwsA(isA<StateError>()),
+    );
+    final purchase = (await db.query('purchases',
+      where: 'id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    final product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    expect(purchase['status'], 'active');
+    expect(product['stock'], 9);
+    expect(await db.query('product_package_containers',
+      where: 'source_purchase_id = ?', whereArgs: [purchaseId]), hasLength(1));
+  });
+
+
+  test('tracked package return consumes the sealed source package and cancellation restores it', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Retur Kemasan'});
+    final productId = await db.insert('products', {
+      'name': 'Ban Dalam Uji Retur',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 0,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'PO-PACKAGE-RETURN-001',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'product_name': 'Ban Dalam Uji Retur',
+        'quantity': 10,
+        'unit_cost': 100,
+        'discount': 0,
+      }],
+    );
+    final purchaseItem = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    final itemId = purchaseItem['id'] as int;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {itemId: 10},
+      packageBreakdowns: {itemId: {'sealedPackages': 1, 'looseQuantity': 0}},
+    );
+
+    final repository = PurchaseReturnRepository();
+    await expectLater(
+      repository.createReturn(
+        purchaseId: purchaseId,
+        returnNumber: 'RET-PACKAGE-MISMATCH',
+        quantities: {itemId: 9},
+        packageBreakdowns: {itemId: {'sealedPackages': 1, 'looseQuantity': 0}},
+      ),
+      throwsA(isA<StateError>()),
+    );
+    final returnId = await repository.createReturn(
+      purchaseId: purchaseId,
+      returnNumber: 'RET-PACKAGE-001',
+      quantities: {itemId: 10},
+      packageBreakdowns: {itemId: {'sealedPackages': 1, 'looseQuantity': 0}},
+    );
+
+    var product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    var summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(product['stock'], 0);
+    expect(summary['physical_quantity'], 0);
+    expect(summary['sealed_package_count'], 0);
+    expect(await db.query('purchase_return_package_allocations',
+      where: 'return_id = ?', whereArgs: [returnId]), hasLength(1));
+
+    await repository.cancelReturn(returnId: returnId, reason: 'Uji pemulihan wadah utuh');
+    product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(product['stock'], 10);
+    expect(summary['physical_quantity'], 10);
+    expect(summary['sealed_package_count'], 1);
+    expect(summary['is_reconciled'], isTrue);
+    final container = (await db.query('product_package_containers',
+      where: 'source_purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    expect(container['status'], 'sealed');
+    expect(container['quantity_remaining'], 10);
+  });
+
+  test('tracked package partial loose return restores exact open source container on cancellation', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Retur Lepas'});
+    final productId = await db.insert('products', {
+      'name': 'Kabel Uji Retur Lepas',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 0,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final purchases = PurchaseRepository();
+    final purchaseId = await purchases.createPurchase(
+      invoiceNumber: 'PO-PACKAGE-RETURN-LOOSE',
+      supplierId: supplierId,
+      items: [{
+        'product_id': productId,
+        'product_name': 'Kabel Uji Retur Lepas',
+        'quantity': 10,
+        'unit_cost': 100,
+        'discount': 0,
+      }],
+    );
+    final purchaseItem = (await db.query('purchase_items',
+      where: 'purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    final itemId = purchaseItem['id'] as int;
+    await purchases.receivePurchaseItems(
+      purchaseId: purchaseId,
+      receivedQuantities: {itemId: 10},
+      packageBreakdowns: {itemId: {'sealedPackages': 0, 'looseQuantity': 10}},
+    );
+
+    final repository = PurchaseReturnRepository();
+    final returnId = await repository.createReturn(
+      purchaseId: purchaseId,
+      returnNumber: 'RET-PACKAGE-LOOSE-001',
+      quantities: {itemId: 3},
+      packageBreakdowns: {itemId: {'sealedPackages': 0, 'looseQuantity': 3}},
+    );
+    var summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(summary['opened_package_quantity'], 7);
+    expect(summary['physical_quantity'], 7);
+    final container = (await db.query('product_package_containers',
+      where: 'source_purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    expect(container['status'], 'open');
+    expect(container['quantity_remaining'], 7);
+
+    await repository.cancelReturn(returnId: returnId, reason: 'Uji pemulihan barang lepas');
+    summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(summary['opened_package_quantity'], 10);
+    expect(summary['physical_quantity'], 10);
+    expect(summary['is_reconciled'], isTrue);
+    final restored = (await db.query('product_package_containers',
+      where: 'source_purchase_id = ?', whereArgs: [purchaseId], limit: 1)).single;
+    expect(restored['status'], 'open');
+    expect(restored['quantity_remaining'], 10);
+  });
+
+  test('approved service sparepart addition consumes tracked package containers', () async {
+    final db = await AppDatabase.instance.database;
+    final (customerId, bicycleId) = await createRegisteredCustomerAndBicycle(db);
+    final productId = await db.insert('products', {
+      'name': 'Rantai Uji Usulan Servis',
+      'purchase_price': 100,
+      'selling_price': 250,
+      'stock': 10,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-SERVICE-REQUEST-PACKAGE',
+      'quantity_received': 10,
+      'quantity_remaining': 10,
+      'unit_cost': 100,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+    final services = ServiceRepository();
+    final serviceId = await services.createServiceOrder(
+      customerId: customerId,
+      bicycleId: bicycleId,
+      complaint: 'Uji usulan tambahan sparepart kemasan',
+      laborCost: 1000,
+    );
+    final requestId = await services.proposeServicePartChange(
+      serviceOrderId: serviceId,
+      requestType: 'add',
+      productId: productId,
+      quantity: 3,
+    );
+    expect((await db.query('products', where: 'id = ?', whereArgs: [productId])).single['stock'], 10);
+    expect(await db.query('service_part_package_allocations'), isEmpty);
+
+    await services.reviewServicePartChange(
+      requestId: requestId,
+      approve: true,
+      customerApproved: true,
+      customerApprovalNote: 'Pelanggan setuju',
+    );
+
+    final product = (await db.query('products', where: 'id = ?', whereArgs: [productId])).single;
+    final summary = await ProductPackageStockRepository().getSummary(productId);
+    final batch = (await db.query('inventory_cost_batches', where: 'id = ?', whereArgs: [batchId])).single;
+    expect(product['stock'], 7);
+    expect(summary['physical_quantity'], 7);
+    expect(summary['opened_package_quantity'], 7);
+    expect(summary['is_reconciled'], isTrue);
+    expect(batch['quantity_remaining'], 7);
+    final allocation = (await db.query('service_part_package_allocations')).single;
+    expect(allocation['quantity'], 3);
+    expect(allocation['previous_quantity_remaining'], 10);
+    expect(allocation['previous_status'], 'sealed');
+    expect(allocation['expected_quantity_remaining'], 7);
+    expect(allocation['expected_status'], 'open');
+
+    final rejectedRequestId = await services.proposeServicePartChange(
+      serviceOrderId: serviceId,
+      requestType: 'add',
+      productId: productId,
+      quantity: 2,
+    );
+    await services.reviewServicePartChange(
+      requestId: rejectedRequestId,
+      approve: false,
+    );
+    final afterRejection = (await db.query(
+      'products',
+      where: 'id = ?',
+      whereArgs: [productId],
+    )).single;
+    final summaryAfterRejection =
+        await ProductPackageStockRepository().getSummary(productId);
+    expect(afterRejection['stock'], 7);
+    expect(summaryAfterRejection['physical_quantity'], 7);
+    expect(summaryAfterRejection['opened_package_quantity'], 7);
+    expect(
+      await db.query('service_part_package_allocations'),
+      hasLength(1),
+    );
+    final rejectedRequest = (await db.query(
+      'service_part_change_requests',
+      where: 'id = ?',
+      whereArgs: [rejectedRequestId],
+    )).single;
+    expect(rejectedRequest['status'], 'rejected');
+  });
+
+  test('tracked package service part consumes a container and cancellation restores it', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Pedal Uji Servis',
+      'purchase_price': 100,
+      'selling_price': 200,
+      'stock': 10,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await ProductPackageStockRepository().activate(
+      productId: productId,
+      packageUnitName: 'pak',
+      packageSize: 10,
+      baseUnitName: 'pcs',
+      sealedPackageCount: 1,
+      openedPackageQuantity: 0,
+      confirmPhysicalCount: true,
+    );
+    await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'batch_code': 'TEST-SERVICE-PACKAGE',
+      'quantity_received': 10,
+      'quantity_remaining': 10,
+      'unit_cost': 100,
+      'received_at': DateTime.now().toIso8601String(),
+    });
+
+    final serviceId = await ServiceRepository().createServiceOrder(
+      guestCustomerName: 'Pelanggan Uji Servis',
+      guestBicycleBrand: 'Lokal',
+      complaint: 'Pemeriksaan pedal',
+      items: [
+        {'product_id': productId, 'quantity': 1, 'unit_price': 200},
+        {'product_id': productId, 'quantity': 1, 'unit_price': 200},
+      ],
+    );
+
+    var product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    var summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(product['stock'], 8);
+    expect(summary['physical_quantity'], 8);
+    expect(summary['opened_package_quantity'], 8);
+    expect(await db.query('service_part_package_allocations'), hasLength(2));
+
+    await ServiceRepository().updateServiceStatus(
+      id: serviceId,
+      status: 'cancelled',
+      note: 'Pembatalan uji alokasi kemasan',
+    );
+
+    product = (await db.query('products',
+      where: 'id = ?', whereArgs: [productId], limit: 1)).single;
+    summary = await ProductPackageStockRepository().getSummary(productId);
+    expect(product['stock'], 10);
+    expect(summary['physical_quantity'], 10);
+    expect(summary['sealed_package_count'], 1);
+    expect(summary['is_reconciled'], isTrue);
+    final container = (await db.query('product_package_containers',
+      where: 'product_id = ?', whereArgs: [productId], limit: 1)).single;
+    expect(container['status'], 'sealed');
+    expect(container['quantity_remaining'], 10);
+  });
+
+  test('variant sale consumes its own stock and cost batch, then partial return restores both', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Ban Luar Uji Varian',
+      'selling_price': 0,
+      'purchase_price': 0,
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': ' ukuran 26 inci',
+      'sku': 'BAN-26-UJI',
+      'barcode': '8990000000260',
+      'purchase_price': 12000,
+      'selling_price': 25000,
+      'stock': 5,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.rawInsert(
+      "INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES (?, ?)",
+      ['purchase_cost_method', 'per_batch'],
+    );
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'quantity_received': 5,
+      'quantity_remaining': 5,
+      'unit_cost': 12000,
+    });
+
+    final sellable = await SaleRepository().getSellableProducts(
+      keyword: '8990000000260',
+    );
+    expect(sellable, hasLength(1));
+    expect(sellable.single['variant_id'], variantId);
+    expect(sellable.single['barcode'], '8990000000260');
+
+    final saleId = await SaleRepository().checkout(
+      items: [
+        {
+          'product_id': productId,
+          'variant_id': variantId,
+          'product_name': 'Ban Luar Uji Varian - ukuran 26 inci',
+          'quantity': 2,
+          'unit_price': 25000,
+        },
+      ],
+      paid: 50000,
+      paymentMethod: 'cash',
+    );
+
+    final historyByVariant = await SaleRepository().getSales(
+      keyword: 'ukuran 26 inci',
+    );
+    expect(historyByVariant.map((sale) => sale['id']), contains(saleId));
+
+    var variant = (await db.query(
+      'product_variants',
+      where: 'id = ?',
+      whereArgs: [variantId],
+    )).single;
+    var batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    final saleItem = (await db.query(
+      'sale_items',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    )).single;
+    expect(variant['stock'], 3);
+    expect(batch['quantity_remaining'], 3);
+    expect(saleItem['variant_id'], variantId);
+    expect(saleItem['purchase_price'], 12000);
+    expect(await db.query(
+      'sale_batch_allocations',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    ), hasLength(1));
+
+    await SaleReturnRepository().createReturn(
+      saleId: saleId,
+      items: [
+        {'sale_item_id': saleItem['id'] as int, 'quantity': 1},
+      ],
+      refundAmount: 25000,
+      notes: 'Retur satu unit varian',
+    );
+
+    variant = (await db.query(
+      'product_variants',
+      where: 'id = ?',
+      whereArgs: [variantId],
+    )).single;
+    batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    expect(variant['stock'], 4);
+    expect(batch['quantity_remaining'], 4);
+    final returnMovement = (await db.query(
+      'stock_movements',
+      where: "reference_type = 'sale_return' AND reference_id = ?",
+      whereArgs: [
+        (await db.query('sale_returns',
+          where: 'sale_id = ?', whereArgs: [saleId])).single['id'],
+      ],
+    )).single;
+    expect(returnMovement['variant_id'], variantId);
+  });
+
+  test('cancelling a variant sale restores the variant stock and original cost batch', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Rantai Uji Varian',
+      'stock': 0,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final variantId = await db.insert('product_variants', {
+      'product_id': productId,
+      'name': '9 speed',
+      'selling_price': 30000,
+      'purchase_price': 15000,
+      'stock': 3,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    final batchId = await db.insert('inventory_cost_batches', {
+      'product_id': productId,
+      'variant_id': variantId,
+      'quantity_received': 3,
+      'quantity_remaining': 3,
+      'unit_cost': 15000,
+    });
+
+    final saleId = await SaleRepository().checkout(
+      items: [
+        {
+          'product_id': productId,
+          'variant_id': variantId,
+          'product_name': 'Rantai Uji Varian - 9 speed',
+          'quantity': 2,
+          'unit_price': 30000,
+        },
+      ],
+      paid: 60000,
+      paymentMethod: 'cash',
+    );
+
+    await SaleRepository().cancelSale(
+      id: saleId,
+      reason: 'Uji pemulihan stok varian',
+    );
+
+    final variant = (await db.query(
+      'product_variants',
+      where: 'id = ?',
+      whereArgs: [variantId],
+    )).single;
+    final batch = (await db.query(
+      'inventory_cost_batches',
+      where: 'id = ?',
+      whereArgs: [batchId],
+    )).single;
+    final cancelMovement = (await db.query(
+      'stock_movements',
+      where: "reference_type = 'sale_cancel' AND reference_id = ?",
+      whereArgs: [saleId],
+    )).single;
+    expect(variant['stock'], 3);
+    expect(batch['quantity_remaining'], 3);
+    expect(cancelMovement['variant_id'], variantId);
+  });
+
+  test('low stock report counts active product variants separately', () async {
+    final db = await AppDatabase.instance.database;
+    final productId = await db.insert('products', {
+      'name': 'Produk Induk Stok Rendah',
+      'stock': 2,
+      'minimum_stock': 3,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran Kecil',
+      'stock': 0,
+      'minimum_stock': 2,
+      'track_stock': 1,
+      'is_active': 1,
+    });
+    await db.insert('product_variants', {
+      'product_id': productId,
+      'name': 'Ukuran Besar Nonaktif',
+      'stock': 0,
+      'minimum_stock': 2,
+      'track_stock': 1,
+      'is_active': 0,
+    });
+
+    final summary = await ReportRepository().getSummary(
+      start: DateTime(2000, 1, 1),
+      end: DateTime(2100, 1, 1),
+    );
+
+    expect(summary['low_stock'], 2);
+  });
+
+  test('purchase and sales history filters apply status and inclusive date ranges', () async {
+    final db = await AppDatabase.instance.database;
+    final supplierId = await db.insert('suppliers', {'name': 'Pemasok Filter Uji'});
+    final purchases = PurchaseRepository();
+    final paidPurchaseId = await purchases.createPurchase(
+      invoiceNumber: 'FILTER-PO-PAID',
+      supplierId: supplierId,
+      purchaseDate: DateTime(2026, 12, 1),
+      initialPayment: 10000,
+      paymentMethod: 'cash',
+      items: [{
+        'product_id': null,
+        'product_name': 'Barang Filter Lunas',
+        'quantity': 1,
+        'unit_cost': 10000,
+        'discount': 0,
+      }],
+    );
+    final pendingPurchaseId = await purchases.createPurchase(
+      invoiceNumber: 'FILTER-PO-PENDING',
+      supplierId: supplierId,
+      purchaseDate: DateTime(2026, 12, 5),
+      items: [{
+        'product_id': null,
+        'product_name': 'Barang Filter Belum Bayar',
+        'quantity': 1,
+        'unit_cost': 20000,
+        'discount': 0,
+      }],
+    );
+    await db.update(
+      'purchases',
+      {'receiving_status': 'pending'},
+      where: 'id = ?',
+      whereArgs: [pendingPurchaseId],
+    );
+
+    final paidPurchases = await purchases.getPurchases(paymentStatus: 'paid');
+    expect(paidPurchases.map((row) => row['id']), contains(paidPurchaseId));
+    expect(paidPurchases.map((row) => row['id']), isNot(contains(pendingPurchaseId)));
+    final pendingReceipts = await purchases.getPurchases(receivingStatus: 'pending');
+    expect(pendingReceipts.map((row) => row['id']), contains(pendingPurchaseId));
+    final datedPurchases = await purchases.getPurchases(
+      fromDate: DateTime(2026, 12, 1),
+      toDate: DateTime(2026, 12, 1),
+    );
+    expect(datedPurchases.map((row) => row['id']), contains(paidPurchaseId));
+    expect(datedPurchases.map((row) => row['id']), isNot(contains(pendingPurchaseId)));
+
+    final productId = await db.insert('products', {
+      'name': 'Produk Filter Penjualan',
+      'selling_price': 10000,
+      'purchase_price': 0,
+      'stock': 0,
+      'track_stock': 0,
+      'is_active': 1,
+    });
+    final sales = SaleRepository();
+    final paidSaleId = await sales.checkout(
+      items: [{
+        'product_id': productId,
+        'product_name': 'Produk Filter Penjualan',
+        'quantity': 1,
+        'unit_price': 10000,
+      }],
+      paid: 10000,
+      paymentMethod: 'cash',
+    );
+    final customerId = await db.insert('customers', {'name': 'Pelanggan Filter Uji'});
+    final unpaidSaleId = await sales.checkout(
+      items: [{
+        'product_id': productId,
+        'product_name': 'Produk Filter Penjualan',
+        'quantity': 1,
+        'unit_price': 10000,
+      }],
+      paid: 0,
+      customerId: customerId,
+    );
+    await db.update('sales', {'transaction_date': '2026-12-01T10:00:00.000'}, where: 'id = ?', whereArgs: [paidSaleId]);
+    await db.update('sales', {'transaction_date': '2026-12-05T10:00:00.000'}, where: 'id = ?', whereArgs: [unpaidSaleId]);
+
+    final paidSales = await sales.getSales(paymentStatus: 'paid');
+    expect(paidSales.map((row) => row['id']), contains(paidSaleId));
+    expect(paidSales.map((row) => row['id']), isNot(contains(unpaidSaleId)));
+    final unpaidSales = await sales.getSales(paymentStatus: 'unpaid');
+    expect(unpaidSales.map((row) => row['id']), contains(unpaidSaleId));
+    final datedSales = await sales.getSales(
+      fromDate: DateTime(2026, 12, 1),
+      toDate: DateTime(2026, 12, 1),
+    );
+    expect(datedSales.map((row) => row['id']), contains(paidSaleId));
+    expect(datedSales.map((row) => row['id']), isNot(contains(unpaidSaleId)));
+  });
+
+
+  test('asset depreciation never exceeds depreciable cost when residual data is invalid', () async {
+    final db = await AppDatabase.instance.database;
+    final repository = AssetInventoryRepository();
+    final validAssetId = await db.insert('assets', {
+      'asset_code': 'AST-2026-TEST-0001',
+      'name': 'Aset Uji Penyusutan',
+      'acquisition_cost': 1200000,
+      'residual_value': 200000,
+      'useful_life_months': 12,
+      'depreciation_method': 'straight_line',
+      'acquired_at': '2026-01-01T00:00:00.000',
+      'usage_status': 'available',
+      'is_active': 1,
+    });
+    final invalidResidualAssetId = await db.insert('assets', {
+      'asset_code': 'AST-2026-TEST-0002',
+      'name': 'Aset Uji Nilai Sisa Tidak Valid',
+      'acquisition_cost': 1000000,
+      'residual_value': 1500000,
+      'useful_life_months': 12,
+      'depreciation_method': 'straight_line',
+      'acquired_at': '2026-01-01T00:00:00.000',
+      'usage_status': 'available',
+      'is_active': 1,
+    });
+
+    expect(validAssetId, greaterThan(0));
+    expect(invalidResidualAssetId, greaterThan(0));
+    expect(
+      await repository.getAccumulatedDepreciation(asOf: DateTime(2026, 7, 1)),
+      500000,
+    );
+    expect(
+      await repository.getNetBookValue(asOf: DateTime(2026, 7, 1)),
+      1700000,
+    );
+  });
+
 
 }

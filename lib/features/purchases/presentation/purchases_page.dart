@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../core/formatters/currency_input_formatter.dart';
 
 import '../../products/data/product_repository.dart';
+import '../data/purchase_quantity_converter.dart';
 import '../data/purchase_repository.dart';
 import '../data/supplier_repository.dart';
 import 'suppliers_page.dart';
@@ -22,6 +24,34 @@ class _PurchasesPageState extends State<PurchasesPage> {
   final _products = ProductRepository();
   final _search = TextEditingController();
   late Future<List<Map<String, Object?>>> _future;
+  String _paymentFilter = '';
+  String _receiptFilter = '';
+  DateTime? _fromDate;
+  DateTime? _toDate;
+
+  String _filterDateLabel(DateTime? value) => value == null
+      ? 'Semua'
+      : '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}/${value.year}';
+
+  Future<void> _pickFilterDate({required bool start}) async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: (start ? _fromDate : _toDate) ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      if (start) {
+        _fromDate = selected;
+        if (_toDate != null && _toDate!.isBefore(selected)) _toDate = selected;
+      } else {
+        _toDate = selected;
+        if (_fromDate != null && _fromDate!.isAfter(selected)) _fromDate = selected;
+      }
+    });
+    await _reload();
+  }
 
   @override
   void initState() {
@@ -33,6 +63,29 @@ class _PurchasesPageState extends State<PurchasesPage> {
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  String _formatPercent(double value) {
+    var formatted = value.toStringAsFixed(2);
+    while (formatted.contains('.') && formatted.endsWith('0')) {
+      formatted = formatted.substring(0, formatted.length - 1);
+    }
+    if (formatted.endsWith('.')) {
+      formatted = formatted.substring(0, formatted.length - 1);
+    }
+    return formatted;
+  }
+
+  double? _parsePercent(String value) {
+    return double.tryParse(value.trim().replaceAll(',', '.'));
+  }
+
+  double _receiptHpp(Map<String, Object?> item) {
+    final quantity = (item['quantity'] as num?)?.toDouble() ?? 0;
+    final landedTotal = (item['allocated_landed_total'] as num?)?.toDouble();
+    if (quantity > 0 && landedTotal != null) return landedTotal / quantity;
+    return ((item['allocated_unit_cost'] as num?) ??
+        (item['unit_cost'] as num?) ?? 0).toDouble();
   }
 
   String _money(Object? value) {
@@ -47,7 +100,13 @@ class _PurchasesPageState extends State<PurchasesPage> {
   }
 
   Future<void> _reload() async {
-    final next = _purchases.getPurchases(keyword: _search.text);
+    final next = _purchases.getPurchases(
+      keyword: _search.text,
+      paymentStatus: _paymentFilter.isEmpty ? null : _paymentFilter,
+      receivingStatus: _receiptFilter.isEmpty ? null : _receiptFilter,
+      fromDate: _fromDate,
+      toDate: _toDate,
+    );
     setState(() => _future = next);
     await next;
   }
@@ -76,10 +135,34 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final productSearch = TextEditingController();
     final qty = TextEditingController(text: '1');
     final cost = TextEditingController(text: '0');
+    String purchaseQuantityMode = 'base';
     final items = <Map<String, Object?>>[];
     String purchaseType = 'direct';
     String paymentMethod = 'Tunai';
     String? errorText;
+
+    Future<void> choosePurchaseProduct(
+      Map<String, Object?> product,
+      void Function(void Function()) updateDialog, {
+      int? preferredVariantId,
+    }) async {
+      final selectedId = product['id'] as int;
+      final nextVariants = await _products.getProductVariants(selectedId);
+      if (!mounted) return;
+      updateDialog(() {
+        productId = selectedId;
+        purchaseQuantityMode = 'base';
+        qty.text = '1';
+        variants = nextVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
+        final preferred = variants.where((item) => item['id'] == preferredVariantId).toList();
+        variantId = preferred.isNotEmpty
+            ? preferred.first['id'] as int
+            : (variants.isEmpty ? null : variants.first['id'] as int);
+        final selectedVariants = variants.where((item) => item['id'] == variantId).toList();
+        final selectedVariant = selectedVariants.isEmpty ? null : selectedVariants.first;
+        cost.text = formatCurrencyInput(selectedVariant?['purchase_price'] ?? product['purchase_price'] ?? 0);
+      });
+    }
 
     final saved = await showDialog<bool>(
       context: context,
@@ -89,6 +172,13 @@ class _PurchasesPageState extends State<PurchasesPage> {
           final totalFees = [shipping, packing, insurance, marketplaceFee, transferFee, otherFee]
               .fold<int>(0, (sum, controller) => sum + parseCurrencyInput(controller.text));
           final grandTotal = totalItems - parseCurrencyInput(discount.text) + totalFees;
+          final selectedForQuantity = products.where((p) => p['id'] == productId).toList();
+          final selectedProduct = selectedForQuantity.isEmpty ? null : selectedForQuantity.first;
+          // Package ledger is tracked at the parent-product level, not per variant.
+          final packageTracked = (selectedProduct?['package_tracking_enabled'] as num?)?.toInt() == 1 && (variantId == null || variantId == -1);
+          final packageSize = (selectedProduct?['package_size'] as num?)?.toInt() ?? 0;
+          final packageName = selectedProduct?['package_unit_name']?.toString() ?? 'kemasan';
+          final baseUnitName = selectedProduct?['base_unit_name']?.toString() ?? selectedProduct?['unit']?.toString() ?? 'pcs';
           return AlertDialog(
             title: const Text('Pembelian Baru'),
             content: SizedBox(
@@ -139,10 +229,85 @@ class _PurchasesPageState extends State<PurchasesPage> {
                     const SizedBox(height: 4),
                     TextField(
                       controller: productSearch,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Cari produk (nama / SKU / barcode)',
-                        prefixIcon: Icon(Icons.search),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: IconButton(
+                          tooltip: 'Scan barcode',
+                          icon: const Icon(Icons.qr_code_scanner),
+                          onPressed: () async {
+                            final scannedCode = await showDialog<String>(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (scanContext) => AlertDialog(
+                                title: const Text('Scan barcode produk'),
+                                content: SizedBox(
+                                  width: 360,
+                                  height: 300,
+                                  child: MobileScanner(
+                                    onDetect: (capture) {
+                                      final code = capture.barcodes
+                                          .map((barcode) => barcode.rawValue)
+                                          .whereType<String>()
+                                          .firstWhere((value) => value.trim().isNotEmpty, orElse: () => '');
+                                      if (code.isNotEmpty && Navigator.of(scanContext).canPop()) {
+                                        Navigator.of(scanContext).pop(code.trim());
+                                      }
+                                    },
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.of(scanContext).pop(),
+                                    child: const Text('Batal'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (scannedCode == null || !context.mounted) return;
+                            Map<String, Object?>? matchedProduct;
+                            int? matchedVariantId;
+
+                            // Cocokkan barcode produk induk terlebih dahulu.
+                            for (final product in products) {
+                              if ((product['barcode']?.toString().trim() ?? '') == scannedCode) {
+                                matchedProduct = product;
+                                break;
+                              }
+                            }
+
+                            // Jika bukan barcode induk, cari barcode pada varian aktif.
+                            if (matchedProduct == null) {
+                              for (final product in products) {
+                                final productVariants = await _products.getProductVariants(product['id'] as int);
+                                final matches = productVariants.where((variant) =>
+                                  (variant['is_active'] as int? ?? 1) == 1 &&
+                                  (variant['barcode']?.toString().trim() ?? '') == scannedCode
+                                );
+                                if (matches.isNotEmpty) {
+                                  matchedProduct = product;
+                                  matchedVariantId = matches.first['id'] as int;
+                                  break;
+                                }
+                              }
+                            }
+
+                            if (matchedProduct != null) {
+                              await choosePurchaseProduct(
+                                matchedProduct,
+                                setDialogState,
+                                preferredVariantId: matchedVariantId,
+                              );
+                              productSearch.text = scannedCode;
+                            } else {
+                              setDialogState(() => productSearch.text = scannedCode);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Barcode $scannedCode belum terdaftar.')),
+                              );
+                            }
+                          },
+                        ),
+                        border: const OutlineInputBorder(),
                       ),
                       onChanged: (_) => setDialogState(() {}),
                     ),
@@ -163,18 +328,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                           'Stok ${p['stock'] ?? 0}',
                         ].join(' • ')),
                         selected: productId == p['id'],
-                        onTap: () async {
-                          final selectedId = p['id'] as int;
-                          final nextVariants = await _products.getProductVariants(selectedId);
-                          if (!context.mounted) return;
-                          setDialogState(() {
-                            productId = selectedId;
-                            variants = nextVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
-                            variantId = variants.isEmpty ? null : variants.first['id'] as int;
-                            final selectedVariant = variants.isEmpty ? null : variants.first;
-                            cost.text = formatCurrencyInput(selectedVariant?['purchase_price'] ?? p['purchase_price'] ?? 0);
-                          });
-                        },
+                        onTap: () => choosePurchaseProduct(p, setDialogState),
                       )),
                     if (productSearch.text.trim().isEmpty)
                       const Text('Ketik nama, SKU, atau barcode untuk mencari barang.', style: TextStyle(fontSize: 12, color: Colors.grey)),
@@ -271,6 +425,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
                           setDialogState(() {
                             products = refreshed;
                             productId = newId;
+                            purchaseQuantityMode = 'base';
+                            qty.text = '1';
                             variants = newVariants.where((item) => (item['is_active'] as int? ?? 1) == 1).toList();
                             variantId = variants.isEmpty ? null : variants.first['id'] as int;
                             productSearch.text = newProduct['name']?.toString() ?? name.text.trim();
@@ -294,27 +450,58 @@ class _PurchasesPageState extends State<PurchasesPage> {
                         initialValue: variantId,
                         isExpanded: true,
                         decoration: const InputDecoration(labelText: 'Varian produk', border: const OutlineInputBorder()),
-                        items: variants.map((v) => DropdownMenuItem<int>(
-                          value: v['id'] as int,
-                          child: Text(v['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis),
-                        )).toList(),
+                        items: [
+                          const DropdownMenuItem<int>(
+                            value: -1,
+                            child: Text('Produk utama', overflow: TextOverflow.ellipsis),
+                          ),
+                          ...variants.map((v) => DropdownMenuItem<int>(
+                            value: v['id'] as int,
+                            child: Text(v['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis),
+                          )),
+                        ],
                         onChanged: (v) {
                           setDialogState(() {
                             variantId = v;
-                            final selected = variants.firstWhere((item) => item['id'] == v);
-                            cost.text = formatCurrencyInput(selected['purchase_price'] ?? 0);
+                            // Parent stock may use package tracking; variants always use base units.
+                            purchaseQuantityMode = 'base';
+                            qty.text = '1';
+                            final selected = v == -1
+                                ? null
+                                : variants.firstWhere((item) => item['id'] == v);
+                            cost.text = formatCurrencyInput(
+                              selected?['purchase_price'] ?? selectedProduct?['purchase_price'] ?? 0,
+                            );
                           });
                         },
                       ),
                     ],
                     const SizedBox(height: 8),
+                    if (packageTracked && packageSize > 0) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: purchaseQuantityMode,
+                        decoration: const InputDecoration(labelText: 'Satuan jumlah pembelian', border: OutlineInputBorder()),
+                        items: [
+                          DropdownMenuItem(value: 'base', child: Text('Ecer / $baseUnitName')),
+                          DropdownMenuItem(value: 'package', child: Text('$packageName (isi $packageSize $baseUnitName)')),
+                        ],
+                        onChanged: (value) => setDialogState(() => purchaseQuantityMode = value ?? 'base'),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        purchaseQuantityMode == 'package'
+                          ? 'Jumlah yang dimasukkan adalah jumlah $packageName. Stok akan dikonversi menjadi $baseUnitName.'
+                          : 'Jumlah yang dimasukkan adalah jumlah satuan ecer ($baseUnitName).',
+                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    ],
                     Row(
                       children: [
                         Expanded(child: TextField(controller: qty, keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'Jumlah', border: const OutlineInputBorder()))),
+                          decoration: InputDecoration(labelText: packageTracked && purchaseQuantityMode == 'package' ? 'Jumlah $packageName' : 'Jumlah ${packageTracked ? baseUnitName : ''}'.trim(), border: const OutlineInputBorder()))),
                         const SizedBox(width: 8),
                         Expanded(child: TextField(controller: cost, keyboardType: TextInputType.number, inputFormatters: const [CurrencyInputFormatter()],
-                          decoration: const InputDecoration(labelText: 'Harga beli', border: const OutlineInputBorder()))),
+                          decoration: InputDecoration(labelText: packageTracked ? 'Harga beli per $baseUnitName' : 'Harga beli', border: const OutlineInputBorder()))),
                         IconButton(
                           tooltip: 'Tambahkan barang',
                           onPressed: () {
@@ -326,29 +513,43 @@ class _PurchasesPageState extends State<PurchasesPage> {
                             final product = selectedProducts.first;
                             final matches = variants.where((v) => v['id'] == variantId).toList();
                             final selectedVariant = matches.isEmpty ? null : matches.first;
-                            final q = int.tryParse(qty.text) ?? 0;
+                            final enteredQuantity = int.tryParse(qty.text) ?? 0;
+                            final trackedSize = (product['package_tracking_enabled'] as num?)?.toInt() == 1
+                                ? (product['package_size'] as num?)?.toInt() ?? 0 : 0;
+                            final q = purchaseQuantityToBaseUnits(
+                              enteredQuantity: enteredQuantity,
+                              packageMode: purchaseQuantityMode == 'package',
+                              packageSize: trackedSize,
+                            );
                             final price = cost.text.trim().isEmpty ? -1 : parseCurrencyInput(cost.text);
-                            if (q <= 0 || price < 0 || (variants.isNotEmpty && selectedVariant == null)) {
+                            if (enteredQuantity <= 0 || q <= 0 || price < 0 || (purchaseQuantityMode == 'package' && trackedSize <= 0) || (variants.isNotEmpty && selectedVariant == null && variantId != -1)) {
                               setDialogState(() => errorText = 'Pilih varian, jumlah, dan harga beli yang valid.');
                               return;
                             }
+                            final selectedVariantId = variantId == -1 ? null : variantId;
                             final displayName = selectedVariant == null
                                 ? product['name'] as String
                                 : '${product['name']} - ${selectedVariant['name']}';
+                            // Keep separate purchase lines when their unit costs differ.
+                            // Merging them would overwrite the earlier line's HPP.
                             final existing = items.indexWhere((i) =>
-                                i['product_id'] == productId && i['variant_id'] == variantId);
+                                i['product_id'] == productId &&
+                                i['variant_id'] == selectedVariantId &&
+                                i['unit_cost'] == price);
                             if (existing >= 0) {
                               final old = items[existing];
                               final nextQty = (old['quantity'] as int) + q;
                               old['quantity'] = nextQty;
+                              old['base_unit_name'] = packageTracked ? baseUnitName : (product['unit']?.toString() ?? '');
                               old['unit_cost'] = price;
                               old['subtotal'] = nextQty * price;
                             } else {
                               items.add({
                                 'product_id': productId,
-                                'variant_id': variantId,
+                                'variant_id': selectedVariantId,
                                 'product_name': displayName,
                                 'quantity': q,
+                                'base_unit_name': packageTracked ? baseUnitName : (product['unit']?.toString() ?? ''),
                                 'unit_cost': price,
                                 'discount': 0,
                                 'subtotal': q * price,
@@ -369,7 +570,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           title: Text(item['product_name'] as String, style: const TextStyle(fontSize: 13)),
-                          subtitle: Text('${item['quantity']} × ${_money(item['unit_cost'])}'),
+                          subtitle: Text('${item['quantity']} ${item['base_unit_name'] ?? ''} × ${_money(item['unit_cost'])} per satuan'),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -432,13 +633,24 @@ class _PurchasesPageState extends State<PurchasesPage> {
               TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Batal')),
               FilledButton(
                 onPressed: () {
-                  final d = discount.text.trim().isEmpty ? -1 : parseCurrencyInput(discount.text);
-                  final paid = payment.text.trim().isEmpty ? -1 : parseCurrencyInput(payment.text);
-                  if (invoice.text.trim().isEmpty || items.isEmpty ||
-                      (purchaseType == 'direct' && supplierId == null) ||
-                      (purchaseType == 'online' && marketplace.text.trim().isEmpty) ||
-                      d < 0 || paid < 0 || d > totalItems || paid > totalItems - d + totalFees) {
-                    setDialogState(() => errorText = 'Periksa faktur, barang, diskon, dan pembayaran.');
+                  final d = discount.text.trim().isEmpty ? 0 : parseCurrencyInput(discount.text);
+                  final paid = payment.text.trim().isEmpty ? 0 : parseCurrencyInput(payment.text);
+                  String? validationMessage;
+                  if (invoice.text.trim().isEmpty) {
+                    validationMessage = 'Nomor faktur wajib diisi.';
+                  } else if (purchaseType == 'online' && marketplace.text.trim().isEmpty) {
+                    validationMessage = 'Nama marketplace atau toko online wajib diisi.';
+                  } else if (purchaseType == 'direct' && supplierId == null) {
+                    validationMessage = 'Pilih pemasok terlebih dahulu.';
+                  } else if (items.isEmpty) {
+                    validationMessage = 'Tambahkan minimal satu barang ke daftar pembelian.';
+                  } else if (d > totalItems) {
+                    validationMessage = 'Diskon tidak boleh melebihi subtotal barang.';
+                  } else if (paid > totalItems - d + totalFees) {
+                    validationMessage = 'Pembayaran awal melebihi total tagihan.';
+                  }
+                  if (validationMessage != null) {
+                    setDialogState(() => errorText = validationMessage);
                     return;
                   }
                   Navigator.pop(dialogContext, true);
@@ -506,11 +718,31 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final items = await _purchases.getPurchaseItems(purchaseId);
     if (!mounted) return;
     final controllers = <int, TextEditingController>{};
+    final sellingPriceControllers = <int, TextEditingController>{};
+    final profitPercentControllers = <int, TextEditingController>{};
+    final sealedControllers = <int, TextEditingController>{};
+    final looseControllers = <int, TextEditingController>{};
     for (final item in items) {
       final id = (item['id'] as num).toInt();
       final ordered = (item['quantity'] as num?)?.toInt() ?? 0;
       final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
-      if (ordered > received) controllers[id] = TextEditingController();
+      if (ordered > received) {
+        controllers[id] = TextEditingController();
+        final currentSellingPrice = (item['current_selling_price'] as num?)?.toDouble() ?? 0;
+        final hpp = _receiptHpp(item);
+        sellingPriceControllers[id] = TextEditingController(
+          text: formatCurrencyInput(currentSellingPrice),
+        );
+        profitPercentControllers[id] = TextEditingController(
+          text: hpp > 0
+              ? _formatPercent(((currentSellingPrice / hpp) - 1) * 100)
+              : '',
+        );
+        if ((item['package_tracking_enabled'] as num?)?.toInt() == 1) {
+          sealedControllers[id] = TextEditingController();
+          looseControllers[id] = TextEditingController();
+        }
+      }
     }
     if (controllers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -518,7 +750,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
       );
       return;
     }
-    final quantities = await showDialog<Map<int, int>>(
+    final receiptResult = await showDialog<Map<String, Object?>>(
       context: context,
       builder: (dialogContext) {
         String? error;
@@ -552,6 +784,72 @@ class _PurchasesPageState extends State<PurchasesPage> {
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(labelText: 'Diterima sekarang', isDense: true, border: OutlineInputBorder()),
                             ),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: sellingPriceControllers[id],
+                              keyboardType: TextInputType.number,
+                              inputFormatters: const [CurrencyInputFormatter()],
+                              onChanged: (value) {
+                                final hpp = _receiptHpp(item);
+                                if (hpp <= 0) {
+                                  profitPercentControllers[id]!.text = '';
+                                  return;
+                                }
+                                if (value.trim().isEmpty) {
+                                  profitPercentControllers[id]!.text = '';
+                                  return;
+                                }
+                                final price = parseCurrencyInput(value);
+                                profitPercentControllers[id]!.text =
+                                    _formatPercent(((price / hpp) - 1) * 100);
+                              },
+                              decoration: InputDecoration(
+                                labelText: 'Harga jual per ${item['base_unit_name'] ?? item['product_unit'] ?? 'satuan'}',
+                                isDense: true,
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: profitPercentControllers[id],
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                                signed: true,
+                              ),
+                              onChanged: (value) {
+                                final hpp = ((item['allocated_unit_cost'] as num?) ??
+                                    (item['unit_cost'] as num?) ?? 0).toDouble();
+                                final percent = _parsePercent(value);
+                                if (hpp <= 0 || percent == null) return;
+                                final calculatedPrice =
+                                    (hpp * (1 + percent / 100)).round().clamp(0, 1 << 62);
+                                sellingPriceControllers[id]!.text =
+                                    formatCurrencyInput(calculatedPrice);
+                              },
+                              decoration: const InputDecoration(
+                                labelText: 'Keuntungan (%)',
+                                hintText: 'Contoh: 20',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            if (sealedControllers.containsKey(id)) ...[
+                              const SizedBox(height: 6),
+                              Text('Rincian fisik: 1 ${item['package_unit_name'] ?? 'kemasan'} = ${item['package_size']} ${item['base_unit_name'] ?? 'satuan'}',
+                                style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                              const SizedBox(height: 4),
+                              TextField(
+                                controller: sealedControllers[id],
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(labelText: 'Jumlah kemasan utuh diterima', isDense: true, border: OutlineInputBorder()),
+                              ),
+                              const SizedBox(height: 4),
+                              TextField(
+                                controller: looseControllers[id],
+                                keyboardType: TextInputType.number,
+                                decoration: InputDecoration(labelText: 'Jumlah barang lepas (${item['base_unit_name'] ?? 'satuan dasar'})', isDense: true, border: const OutlineInputBorder()),
+                              ),
+                            ],
                           ],
                         ),
                       );
@@ -578,11 +876,43 @@ class _PurchasesPageState extends State<PurchasesPage> {
                     final received = (item['quantity_received'] as num?)?.toInt() ?? 0;
                     return entry.value > ordered - received;
                   });
+                  final breakdowns = <int, Map<String, int>>{};
+                  var invalidBreakdown = false;
+                  for (final entry in values.entries) {
+                    if (!sealedControllers.containsKey(entry.key)) continue;
+                    final sealed = int.tryParse(sealedControllers[entry.key]!.text.trim());
+                    final loose = int.tryParse(looseControllers[entry.key]!.text.trim());
+                    final item = items.firstWhere((value) => (value['id'] as num).toInt() == entry.key);
+                    final packageSize = (item['package_size'] as num?)?.toInt() ?? 0;
+                    if (sealed == null || loose == null || sealed < 0 || loose < 0 ||
+                        packageSize <= 0 || sealed * packageSize + loose != entry.value) {
+                      invalidBreakdown = true;
+                      break;
+                    }
+                    breakdowns[entry.key] = {'sealedPackages': sealed, 'looseQuantity': loose};
+                  }
                   if (values.isEmpty || invalid) {
                     setDialogState(() => error = 'Isi minimal satu jumlah dan jangan melebihi sisa pesanan.');
                     return;
                   }
-                  Navigator.pop(dialogContext, values);
+                  if (invalidBreakdown) {
+                    setDialogState(() => error = 'Rincian kemasan utuh dan barang lepas wajib diisi dan jumlahnya harus sama dengan jumlah diterima.');
+                    return;
+                  }
+                  final sellingPrices = <int, int>{};
+                  for (final entry in values.entries) {
+                    final priceText = sellingPriceControllers[entry.key]!.text.trim();
+                    if (priceText.isEmpty) {
+                      setDialogState(() => error = 'Harga jual wajib diisi untuk barang yang diterima.');
+                      return;
+                    }
+                    sellingPrices[entry.key] = parseCurrencyInput(priceText);
+                  }
+                  Navigator.pop(dialogContext, {
+                    'quantities': values,
+                    'packageBreakdowns': breakdowns,
+                    'sellingPrices': sellingPrices,
+                  });
                 },
                 child: const Text('Simpan Penerimaan'),
               ),
@@ -594,9 +924,29 @@ class _PurchasesPageState extends State<PurchasesPage> {
     for (final controller in controllers.values) {
       controller.dispose();
     }
-    if (quantities == null || !mounted) return;
+    for (final controller in sellingPriceControllers.values) {
+      controller.dispose();
+    }
+    for (final controller in profitPercentControllers.values) {
+      controller.dispose();
+    }
+    for (final controller in sealedControllers.values) {
+      controller.dispose();
+    }
+    for (final controller in looseControllers.values) {
+      controller.dispose();
+    }
+    if (receiptResult == null || !mounted) return;
+    final quantities = receiptResult['quantities'] as Map<int, int>;
+    final packageBreakdowns = receiptResult['packageBreakdowns'] as Map<int, Map<String, int>>;
+    final sellingPrices = receiptResult['sellingPrices'] as Map<int, int>;
     try {
-      await _purchases.receivePurchaseItems(purchaseId: purchaseId, receivedQuantities: quantities);
+      await _purchases.receivePurchaseItems(
+        purchaseId: purchaseId,
+        receivedQuantities: quantities,
+        packageBreakdowns: packageBreakdowns,
+        sellingPrices: sellingPrices,
+      );
       await _reload();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -942,10 +1292,62 @@ class _PurchasesPageState extends State<PurchasesPage> {
               controller: _search,
               onChanged: (_) => _reload(),
               decoration: InputDecoration(
-                hintText: 'Cari faktur, pemasok, atau nama toko',
+                hintText: 'Cari faktur, pemasok, toko, atau barang',
                 prefixIcon: const Icon(Icons.search, size: 20),
                 isDense: true,
               ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DropdownButton<String>(
+                  value: _paymentFilter,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  hint: const Text('Pembayaran'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Semua bayar')),
+                    DropdownMenuItem(value: 'paid', child: Text('Lunas')),
+                    DropdownMenuItem(value: 'partial', child: Text('Sebagian')),
+                    DropdownMenuItem(value: 'unpaid', child: Text('Belum lunas')),
+                    DropdownMenuItem(value: 'cancelled', child: Text('Dibatalkan')),
+                  ],
+                  onChanged: (value) { setState(() => _paymentFilter = value ?? ''); _reload(); },
+                ),
+                DropdownButton<String>(
+                  value: _receiptFilter,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  hint: const Text('Penerimaan'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Semua barang')),
+                    DropdownMenuItem(value: 'pending', child: Text('Belum diterima')),
+                    DropdownMenuItem(value: 'partial', child: Text('Sebagian')),
+                    DropdownMenuItem(value: 'received', child: Text('Diterima')),
+                  ],
+                  onChanged: (value) { setState(() => _receiptFilter = value ?? ''); _reload(); },
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _pickFilterDate(start: true),
+                  icon: const Icon(Icons.calendar_today, size: 14),
+                  label: Text('Dari ${_filterDateLabel(_fromDate)}'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _pickFilterDate(start: false),
+                  icon: const Icon(Icons.event, size: 14),
+                  label: Text('Sampai ${_filterDateLabel(_toDate)}'),
+                ),
+                if (_paymentFilter.isNotEmpty || _receiptFilter.isNotEmpty || _fromDate != null || _toDate != null)
+                  TextButton(
+                    onPressed: () { setState(() { _paymentFilter = ''; _receiptFilter = ''; _fromDate = null; _toDate = null; }); _reload(); },
+                    child: const Text('Reset filter'),
+                  ),
+              ],
             ),
           ),
           Expanded(
