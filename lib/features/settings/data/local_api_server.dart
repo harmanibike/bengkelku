@@ -149,6 +149,11 @@ class LocalApiServer {
             final payload = jsonEncode({
               'app': 'bengkelku_pos',
               'status': 'ok',
+              // A successful response confirms the listener is accepting
+              // requests. It does not by itself prove Android service health.
+              'listener_ready': true,
+              'secure_transport': _isSecure,
+              'transport': _isSecure ? 'https' : 'http',
               'server_name': serverName,
               'app_version': appVersion,
               'api_version': apiVersion,
