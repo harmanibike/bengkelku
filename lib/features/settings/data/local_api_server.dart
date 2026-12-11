@@ -159,37 +159,51 @@ class LocalApiServer {
             request.response.write(payload);
           } else if (request.method == 'GET' &&
               request.uri.path == '/api/v1/server-info') {
-            final handler = _bridgeHandler;
-            if (handler == null) {
-              request.response.statusCode = HttpStatus.serviceUnavailable;
+            // Server metadata includes the stable server identity and
+            // certificate fingerprint. Never expose it over plaintext HTTP.
+            if (!_isSecure) {
+              request.response.statusCode = HttpStatus.upgradeRequired;
               request.response.write(jsonEncode({
                 'app': 'bengkelku_pos',
-                'status': 'bridge_unavailable',
+                'status': 'https_required',
               }));
             } else {
-              try {
-                // This allowlisted, read-only operation is executed by the
-                // main isolate through the foreground-task message bridge.
-                final bridgeRequest = LocalApiBridgeRequest(
-                  requestId: 'api-' + DateTime.now().microsecondsSinceEpoch.toString() + '-' + (_nextBridgeRequestId++).toString(),
-                  operation: 'server_info',
-                  remoteAddress: request.connectionInfo?.remoteAddress.address ?? 'unknown',
-                );
-                final data = await handler(bridgeRequest);
-                final payload = jsonEncode({
-                  'app': 'bengkelku_pos',
-                  'status': 'ok',
-                  'data': data,
-                });
-                request.response.statusCode = HttpStatus.ok;
-                request.response.contentLength = utf8.encode(payload).length;
-                request.response.write(payload);
-              } on Object {
+              final handler = _bridgeHandler;
+              if (handler == null) {
                 request.response.statusCode = HttpStatus.serviceUnavailable;
                 request.response.write(jsonEncode({
                   'app': 'bengkelku_pos',
-                  'status': 'bridge_timeout_or_error',
+                  'status': 'bridge_unavailable',
                 }));
+              } else {
+                try {
+                  // This allowlisted, read-only operation is executed by the
+                  // main isolate through the foreground-task message bridge.
+                  final bridgeRequest = LocalApiBridgeRequest(
+                    requestId: 'api-' +
+                        DateTime.now().microsecondsSinceEpoch.toString() +
+                        '-' +
+                        (_nextBridgeRequestId++).toString(),
+                    operation: 'server_info',
+                    remoteAddress: request.connectionInfo?.remoteAddress.address ??
+                        'unknown',
+                  );
+                  final data = await handler(bridgeRequest);
+                  final payload = jsonEncode({
+                    'app': 'bengkelku_pos',
+                    'status': 'ok',
+                    'data': data,
+                  });
+                  request.response.statusCode = HttpStatus.ok;
+                  request.response.contentLength = utf8.encode(payload).length;
+                  request.response.write(payload);
+                } on Object {
+                  request.response.statusCode = HttpStatus.serviceUnavailable;
+                  request.response.write(jsonEncode({
+                    'app': 'bengkelku_pos',
+                    'status': 'bridge_timeout_or_error',
+                  }));
+                }
               }
             }
           } else if (request.method == 'GET' &&
