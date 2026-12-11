@@ -46,6 +46,13 @@ File yang diperiksa: `bengkelku_server_service.dart`, `local_api_server.dart`, `
 5. Opsi `allowWifiLock` dan `allowWakeLock` membantu menjaga service, tetapi tidak menjamin router Wi-Fi tetap aktif, perangkat tidak di-reboot, atau firmware STB tidak membunuh service. Perlu uji nyata pada ATB-01.
 6. `onDestroy` menghentikan listener. Ini aman untuk cleanup, tetapi berarti bila Android/firmware menghentikan service, server offline sampai Admin menyalakannya kembali; UI perlu mendeteksi dan memberi pesan yang jelas.
 
+### Perubahan keamanan yang masih menunggu pemeriksaan
+
+- PR #29 (`security: require HTTPS for Server metadata`) menambahkan penolakan HTTP plaintext pada `GET /api/v1/server-info` dengan status 426 dan regression test yang memastikan bridge tidak dipanggil.
+- PR tersebut masih draft dan belum digabung ke `main`; perilaku ini belum tersedia pada APK produksi.
+- Pemeriksaan GitHub Actions untuk commit awal PR #29 dibatalkan saat penyiapan Flutter. Langkah format, analyze, dan test belum berjalan sampai selesai. Commit perapian test berikutnya belum memiliki hasil check yang terkonfirmasi.
+- Karena itu, perubahan HTTPS tersebut belum boleh dianggap lulus CI atau siap dipasang pada STB. Jalankan ulang format, analyze, dan test sebelum merge.
+
 ### Langkah kode berikutnya
 
 - Tambahkan status health-check HTTPS yang membedakan service hidup dari listener siap.
