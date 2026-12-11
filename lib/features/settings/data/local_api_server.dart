@@ -159,7 +159,16 @@ class LocalApiServer {
             request.response.write(payload);
           } else if (request.method == 'GET' &&
               request.uri.path == '/api/v1/server-info') {
-            final handler = _bridgeHandler;
+            // Server metadata includes the stable server identity and
+            // certificate fingerprint. Never expose it over plaintext HTTP.
+            if (!_isSecure) {
+              request.response.statusCode = HttpStatus.upgradeRequired;
+              request.response.write(jsonEncode({
+                'app': 'bengkelku_pos',
+                'status': 'https_required',
+              }));
+            } else {
+              final handler = _bridgeHandler;
             if (handler == null) {
               request.response.statusCode = HttpStatus.serviceUnavailable;
               request.response.write(jsonEncode({
@@ -191,6 +200,7 @@ class LocalApiServer {
                   'status': 'bridge_timeout_or_error',
                 }));
               }
+            }
             }
           } else if (request.method == 'GET' &&
               request.uri.path == '/api/v1/device/me') {
