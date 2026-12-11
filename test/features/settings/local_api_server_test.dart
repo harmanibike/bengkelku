@@ -60,6 +60,9 @@ void main() {
       expect(response, contains('200 OK'));
       expect(response, contains('HP Server TLS'));
       expect(response, contains('"status":"ok"'));
+      expect(response, contains('"listener_ready":true'));
+      expect(response, contains('"secure_transport":true'));
+      expect(response, contains('"transport":"https"'));
     } finally {
       await socket.close();
     }
@@ -261,6 +264,9 @@ void main() {
       expect(response.statusCode, HttpStatus.ok);
       expect(body['app'], 'bengkelku_pos');
       expect(body['status'], 'ok');
+      expect(body['listener_ready'], isTrue);
+      expect(body['secure_transport'], isFalse);
+      expect(body['transport'], 'http');
       expect(body['server_name'], 'HP Server Bengkel');
       expect(body['api_version'], LocalApiServer.apiVersion);
       expect(body['app_version'], LocalApiServer.appVersion);

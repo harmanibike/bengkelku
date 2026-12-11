@@ -256,6 +256,15 @@ class BengkelKuServerService {
     return FlutterForegroundTask.isRunningService;
   }
 
+  /// True only after this app isolate received the listener-started signal.
+  /// A running Android foreground service alone does not prove HTTPS is ready.
+  Future<bool> get isListenerReady async {
+    if (!Platform.isAndroid) return false;
+    initialize();
+    final running = await FlutterForegroundTask.isRunningService;
+    return running && _activePort != null;
+  }
+
   Future<int> startServer() => _serializeLifecycle(_startServer);
 
   Future<int> _startServer() async {
