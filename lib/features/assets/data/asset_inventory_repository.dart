@@ -366,14 +366,20 @@ class AssetInventoryRepository {
     var total = 0;
     for (final row in rows) {
       final cost = (row['acquisition_cost'] as num?)?.toInt() ?? 0;
-      final residual = (row['residual_value'] as num?)?.toInt() ?? 0;
+      // Data impor/versi lama mungkin memiliki nilai sisa di atas harga perolehan.
+      // Normalisasi agar dasar penyusutan tidak pernah negatif.
+      final residual = ((row['residual_value'] as num?)?.toInt() ?? 0)
+          .clamp(0, cost).toInt();
+      final depreciableCost = cost - residual;
       final life = (row['useful_life_months'] as num?)?.toInt() ?? 0;
       final acquired = DateTime.tryParse(row['acquired_at']?.toString() ?? '');
-      if (life <= 0 || acquired == null || !date.isAfter(acquired)) continue;
+      if (life <= 0 || depreciableCost <= 0 || acquired == null || !date.isAfter(acquired)) continue;
       var elapsedMonths = (date.year - acquired.year) * 12 + date.month - acquired.month;
       if (date.day < acquired.day) elapsedMonths--;
       final months = elapsedMonths.clamp(0, life);
-      total += (((cost - residual) / life) * months).floor();
+      final depreciation = (((depreciableCost / life) * months).floor())
+          .clamp(0, depreciableCost).toInt();
+      total += depreciation;
     }
     return total;
   }
@@ -389,17 +395,21 @@ class AssetInventoryRepository {
     var total = 0;
     for (final row in rows) {
       final cost = (row['acquisition_cost'] as num?)?.toInt() ?? 0;
-      final residual = (row['residual_value'] as num?)?.toInt() ?? 0;
+      // Batasi nilai sisa ke rentang harga perolehan untuk menjaga nilai buku.
+      final residual = ((row['residual_value'] as num?)?.toInt() ?? 0)
+          .clamp(0, cost).toInt();
+      final depreciableCost = cost - residual;
       final life = (row['useful_life_months'] as num?)?.toInt() ?? 0;
       final acquired = DateTime.tryParse(row['acquired_at']?.toString() ?? '');
       var depreciation = 0;
-      if (life > 0 && acquired != null && date.isAfter(acquired)) {
+      if (life > 0 && depreciableCost > 0 && acquired != null && date.isAfter(acquired)) {
         var elapsedMonths = (date.year - acquired.year) * 12 + date.month - acquired.month;
         if (date.day < acquired.day) elapsedMonths--;
         final months = elapsedMonths.clamp(0, life);
-        depreciation = (((cost - residual) / life) * months).floor();
+        depreciation = (((depreciableCost / life) * months).floor())
+            .clamp(0, depreciableCost).toInt();
       }
-      total += (cost - depreciation).clamp(residual, cost).toInt();
+      total += cost - depreciation;
     }
     return total;
   }
