@@ -531,28 +531,34 @@ void main() {
   test(
     'server-info endpoint rejects plaintext HTTP before invoking bridge',
     () async {
-    var invoked = false;
-    final port = await server.start(
-      port: 0,
-      bridgeHandler: (_) async {
-        invoked = true;
-        return {'server_name': 'Bike POS Server'};
-      },
-    );
-    final client = HttpClient();
-    try {
-      final request = await client.getUrl(
-        Uri(scheme: 'http', host: '127.0.0.1', port: port, path: '/api/v1/server-info'),
+      var invoked = false;
+      final port = await server.start(
+        port: 0,
+        bridgeHandler: (_) async {
+          invoked = true;
+          return {'server_name': 'Bike POS Server'};
+        },
       );
-      final response = await request.close();
-      final body = jsonDecode(await response.transform(utf8.decoder).join())
-          as Map<String, dynamic>;
-      expect(response.statusCode, HttpStatus.upgradeRequired);
-      expect(body['status'], 'https_required');
-      expect(invoked, isFalse);
-    } finally {
-      client.close(force: true);
-    }
-  });
-
+      final client = HttpClient();
+      try {
+        final request = await client.getUrl(
+          Uri(
+            scheme: 'http',
+            host: '127.0.0.1',
+            port: port,
+            path: '/api/v1/server-info',
+          ),
+        );
+        final response = await request.close();
+        final body = jsonDecode(
+          await response.transform(utf8.decoder).join(),
+        ) as Map<String, dynamic>;
+        expect(response.statusCode, HttpStatus.upgradeRequired);
+        expect(body['status'], 'https_required');
+        expect(invoked, isFalse);
+      } finally {
+        client.close(force: true);
+      }
+    },
+  );
 }
