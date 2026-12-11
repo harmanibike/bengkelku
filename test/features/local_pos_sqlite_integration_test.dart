@@ -4244,6 +4244,7 @@ void main() {
       paid: 10000,
       paymentMethod: 'cash',
     );
+    final customerId = await db.insert('customers', {'name': 'Pelanggan Filter Uji'});
     final unpaidSaleId = await sales.checkout(
       items: [{
         'product_id': productId,
@@ -4252,6 +4253,7 @@ void main() {
         'unit_price': 10000,
       }],
       paid: 0,
+      customerId: customerId,
     );
     await db.update('sales', {'transaction_date': '2026-12-01T10:00:00.000'}, where: 'id = ?', whereArgs: [paidSaleId]);
     await db.update('sales', {'transaction_date': '2026-12-05T10:00:00.000'}, where: 'id = ?', whereArgs: [unpaidSaleId]);
