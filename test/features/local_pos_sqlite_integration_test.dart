@@ -22,6 +22,7 @@ import 'package:bengkelku_pos/features/purchases/data/purchase_return_repository
 import 'package:bengkelku_pos/features/purchases/data/purchase_repository.dart';
 import 'package:bengkelku_pos/features/reports/data/cashbook_repository.dart';
 import 'package:bengkelku_pos/features/reports/data/report_repository.dart';
+import 'package:bengkelku_pos/features/assets/data/asset_inventory_repository.dart';
 import 'package:bengkelku_pos/features/receivables/data/receivable_repository.dart';
 import 'package:bengkelku_pos/features/products/data/product_repository.dart';
 import 'package:bengkelku_pos/features/products/data/product_package_stock_repository.dart';
@@ -4269,6 +4270,45 @@ void main() {
     );
     expect(datedSales.map((row) => row['id']), contains(paidSaleId));
     expect(datedSales.map((row) => row['id']), isNot(contains(unpaidSaleId)));
+  });
+
+
+  test('asset depreciation never exceeds depreciable cost when residual data is invalid', () async {
+    final db = await AppDatabase.instance.database;
+    final repository = AssetInventoryRepository();
+    final validAssetId = await db.insert('assets', {
+      'asset_code': 'AST-2026-TEST-0001',
+      'name': 'Aset Uji Penyusutan',
+      'acquisition_cost': 1200000,
+      'residual_value': 200000,
+      'useful_life_months': 12,
+      'depreciation_method': 'straight_line',
+      'acquired_at': '2026-01-01T00:00:00.000',
+      'usage_status': 'available',
+      'is_active': 1,
+    });
+    final invalidResidualAssetId = await db.insert('assets', {
+      'asset_code': 'AST-2026-TEST-0002',
+      'name': 'Aset Uji Nilai Sisa Tidak Valid',
+      'acquisition_cost': 1000000,
+      'residual_value': 1500000,
+      'useful_life_months': 12,
+      'depreciation_method': 'straight_line',
+      'acquired_at': '2026-01-01T00:00:00.000',
+      'usage_status': 'available',
+      'is_active': 1,
+    });
+
+    expect(validAssetId, greaterThan(0));
+    expect(invalidResidualAssetId, greaterThan(0));
+    expect(
+      await repository.getAccumulatedDepreciation(asOf: DateTime(2026, 7, 1)),
+      500000,
+    );
+    expect(
+      await repository.getNetBookValue(asOf: DateTime(2026, 7, 1)),
+      1700000,
+    );
   });
 
 
