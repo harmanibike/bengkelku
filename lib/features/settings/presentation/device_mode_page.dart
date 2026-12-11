@@ -26,6 +26,8 @@ class _DeviceModePageState extends State<DeviceModePage> {
   bool _savingClient = false;
   bool _startingServer = false;
   bool _serverRunning = false;
+  bool _serverListenerReady = false;
+  bool _serverLocalNetworkAvailable = false;
   String? _serverMessage;
   late final TextEditingController _hostController;
   late final TextEditingController _portController;
@@ -50,11 +52,53 @@ class _DeviceModePageState extends State<DeviceModePage> {
 
   Future<void> _refreshServerStatus() async {
     try {
-      final running = await BengkelKuServerService.instance.isRunning;
-      if (mounted) setState(() => _serverRunning = running);
+      final service = BengkelKuServerService.instance;
+      final running = await service.isRunning;
+      final listenerReady = await service.isListenerReady;
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      final localNetworkAvailable = interfaces
+          .expand((interface) => interface.addresses)
+          .any((address) => !address.isLoopback);
+      if (mounted) {
+        setState(() {
+          _serverRunning = running;
+          _serverListenerReady = listenerReady;
+          _serverLocalNetworkAvailable = localNetworkAvailable;
+        });
+      }
     } catch (_) {
       // Status yang gagal dibaca tidak boleh mengubah mode atau menghentikan app.
     }
+  }
+
+  Widget _serverStatusTile({
+    required IconData icon,
+    required String label,
+    required String value,
+    required bool ok,
+  }) {
+    return ListTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        icon,
+        size: 19,
+        color: ok ? const Color(0xFF2E9B59) : Colors.blueGrey,
+      ),
+      title: Text(label, style: const TextStyle(fontSize: 12)),
+      trailing: Text(
+        value,
+        style: TextStyle(
+          fontSize: 10,
+          color: ok ? const Color(0xFF2E9B59) : Colors.blueGrey,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
   }
 
   Future<void> _loadClientConfig() async {
@@ -92,6 +136,8 @@ class _DeviceModePageState extends State<DeviceModePage> {
       if (!mounted) return;
       setState(() {
         _serverRunning = true;
+        _serverListenerReady = true;
+        _serverLocalNetworkAvailable = addresses.isNotEmpty;
         _serverMessage = addresses.isEmpty
             ? 'HTTPS aktif pada port $port. IP Wi-Fi belum terdeteksi; pastikan kedua HP berada pada jaringan yang sama.'
             : 'HTTPS aktif. Alamat Server: ${addresses.join(', ')}:$port';
@@ -109,6 +155,7 @@ class _DeviceModePageState extends State<DeviceModePage> {
     if (!mounted) return;
     setState(() {
       _serverRunning = false;
+      _serverListenerReady = false;
       _serverMessage = 'Layanan HTTPS Server dihentikan.';
     });
   }
@@ -328,6 +375,33 @@ class _DeviceModePageState extends State<DeviceModePage> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      _serverStatusTile(
+                        icon: Icons.memory_outlined,
+                        label: 'Layanan Android',
+                        value: _serverRunning ? 'Berjalan' : 'Tidak berjalan',
+                        ok: _serverRunning,
+                      ),
+                      _serverStatusTile(
+                        icon: Icons.https_outlined,
+                        label: 'Listener HTTPS',
+                        value: _serverListenerReady
+                            ? 'Siap menerima koneksi'
+                            : 'Belum terkonfirmasi',
+                        ok: _serverListenerReady,
+                      ),
+                      _serverStatusTile(
+                        icon: Icons.wifi,
+                        label: 'Jaringan lokal',
+                        value: _serverLocalNetworkAvailable
+                            ? 'Antarmuka jaringan terdeteksi'
+                            : 'Tidak terdeteksi',
+                        ok: _serverLocalNetworkAvailable,
+                      ),
+                      const Text(
+                        'Jaringan lokal yang terdeteksi belum membuktikan Client dapat terhubung; pastikan perangkat berada pada Wi-Fi/LAN yang sama.',
+                        style: TextStyle(fontSize: 10, color: Colors.grey),
                       ),
                       if (_serverMessage != null) ...[
                         const SizedBox(height: 8),
