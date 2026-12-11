@@ -633,13 +633,24 @@ class _PurchasesPageState extends State<PurchasesPage> {
               TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Batal')),
               FilledButton(
                 onPressed: () {
-                  final d = discount.text.trim().isEmpty ? -1 : parseCurrencyInput(discount.text);
-                  final paid = payment.text.trim().isEmpty ? -1 : parseCurrencyInput(payment.text);
-                  if (invoice.text.trim().isEmpty || items.isEmpty ||
-                      (purchaseType == 'direct' && supplierId == null) ||
-                      (purchaseType == 'online' && marketplace.text.trim().isEmpty) ||
-                      d < 0 || paid < 0 || d > totalItems || paid > totalItems - d + totalFees) {
-                    setDialogState(() => errorText = 'Periksa faktur, barang, diskon, dan pembayaran.');
+                  final d = discount.text.trim().isEmpty ? 0 : parseCurrencyInput(discount.text);
+                  final paid = payment.text.trim().isEmpty ? 0 : parseCurrencyInput(payment.text);
+                  String? validationMessage;
+                  if (invoice.text.trim().isEmpty) {
+                    validationMessage = 'Nomor faktur wajib diisi.';
+                  } else if (purchaseType == 'online' && marketplace.text.trim().isEmpty) {
+                    validationMessage = 'Nama marketplace atau toko online wajib diisi.';
+                  } else if (purchaseType == 'direct' && supplierId == null) {
+                    validationMessage = 'Pilih pemasok terlebih dahulu.';
+                  } else if (items.isEmpty) {
+                    validationMessage = 'Tambahkan minimal satu barang ke daftar pembelian.';
+                  } else if (d > totalItems) {
+                    validationMessage = 'Diskon tidak boleh melebihi subtotal barang.';
+                  } else if (paid > totalItems - d + totalFees) {
+                    validationMessage = 'Pembayaran awal melebihi total tagihan.';
+                  }
+                  if (validationMessage != null) {
+                    setDialogState(() => errorText = validationMessage);
                     return;
                   }
                   Navigator.pop(dialogContext, true);
