@@ -528,7 +528,9 @@ void main() {
     }
   });
 
-  test('server-info endpoint rejects plaintext HTTP before invoking bridge', () async {
+  test(
+    'server-info endpoint rejects plaintext HTTP before invoking bridge',
+    () async {
     var invoked = false;
     final port = await server.start(
       port: 0,
