@@ -38,7 +38,21 @@ class BalanceSheetRepository {
   Future<void> saveOpeningBalances(Map<String, int> values) async {
     AuthSession.instance.requireAdmin('Saldo awal neraca hanya dapat diubah Admin.');
     final db = await _db;
-    final safe = {for (final key in _keys) key: (values[key] ?? 0).clamp(0, 9000000000000000)};
+    const maximumBalance = 9000000000000000;
+    for (final key in _keys) {
+      final value = values[key] ?? 0;
+      if (value < 0 || value > maximumBalance) {
+        throw ArgumentError('Saldo awal $key harus antara Rp0 dan Rp9.000.000.000.000.000.');
+      }
+    }
+    final openingFixedAssets = values['fixed_assets'] ?? 0;
+    final accumulatedDepreciation = values['depreciation'] ?? 0;
+    if (accumulatedDepreciation > openingFixedAssets) {
+      throw ArgumentError(
+        'Akumulasi penyusutan saldo awal tidak boleh melebihi harga perolehan aset tetap.',
+      );
+    }
+    final safe = {for (final key in _keys) key: values[key] ?? 0};
     final encoded = _keys.map((key) => '$key:${safe[key]}').join(',');
     await db.insert('app_settings', {
       'setting_key': _settingsKey,

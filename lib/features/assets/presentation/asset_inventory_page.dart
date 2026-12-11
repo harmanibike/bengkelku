@@ -159,6 +159,8 @@ class _AssetInventoryPageState extends State<AssetInventoryPage> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (wasSample)
               const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('Data ini masih contoh. Isi harga perolehan sebenarnya di atas Rp0 untuk mengubahnya menjadi inventaris asli.', style: TextStyle(color: Colors.blueGrey, fontSize: 12))),
+            if (!wasSample)
+              const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('Nilai akuntansi aset terkunci setelah pencatatan. Untuk mengubah harga perolehan, nilai sisa, atau umur manfaat, gunakan proses koreksi akuntansi agar riwayat dan neraca tetap benar.', style: TextStyle(color: Colors.blueGrey, fontSize: 12))),
             TextFormField(controller: name, decoration: const InputDecoration(labelText: 'Nama alat / aset *'), validator: (v) => v == null || v.trim().isEmpty ? 'Wajib diisi' : null),
             TextFormField(controller: category, decoration: const InputDecoration(labelText: 'Kategori')),
             Row(children: [

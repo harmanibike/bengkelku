@@ -42,6 +42,28 @@ void main() {
     }
   });
 
+  test('rejects opening accumulated depreciation above opening fixed asset cost', () async {
+    final repository = BalanceSheetRepository();
+    final opening = await repository.getOpeningBalances();
+    opening['fixed_assets'] = 1000000;
+    opening['depreciation'] = 1000001;
+
+    await expectLater(
+      repository.saveOpeningBalances(opening),
+      throwsArgumentError,
+    );
+
+    expect((await repository.getOpeningBalances()).values, everyElement(0));
+
+    final negativeOpening = await repository.getOpeningBalances();
+    negativeOpening['cash'] = -1;
+    await expectLater(
+      repository.saveOpeningBalances(negativeOpening),
+      throwsArgumentError,
+    );
+    expect((await repository.getOpeningBalances()).values, everyElement(0));
+  });
+
   test(
     'asset acquisition moves cash into fixed assets and paid maintenance reduces equity equally',
     () async {
