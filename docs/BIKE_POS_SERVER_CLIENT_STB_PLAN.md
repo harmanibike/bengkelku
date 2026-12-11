@@ -22,6 +22,39 @@ Pada branch `main`, commit `04e245ffe4d5b2569c062ba4e30c14d316c89c9a`:
 - Jalur transaksi/sinkronisasi antarperangkat belum boleh dianggap tersedia.
 - Workflow APK pada commit tersebut selesai sukses (run `46262105511`); artifact `Bike-POS` dibuat. Ini hanya bukti build/tes otomatis pada commit itu, bukan bukti uji STB fisik.
 
+
+## Hasil audit lifecycle Server (kode `main` pada commit di atas)
+
+File yang diperiksa: `bengkelku_server_service.dart`, `local_api_server.dart`, `server_tls_identity_repository.dart`, `device_mode_repository.dart`, `device_mode_page.dart`, dan `client_connection_service.dart`.
+
+### Yang sudah tersedia
+
+- Listener HTTPS dijalankan dari Android foreground service, bukan dari lifecycle halaman pengaturan.
+- Konfigurasi foreground task menggunakan `stopWithTask: false`, `allowWakeLock: true`, dan `allowWifiLock: true`; auto-start saat boot sengaja dimatikan.
+- Start/stop di service diserialisasi agar ketukan cepat tidak menjalankan dua lifecycle bersamaan.
+- Identitas TLS dimuat/dibuat pada main isolate dan disimpan melalui secure storage; private key hanya dikirim melalui kanal in-memory antarisolate untuk konfigurasi listener.
+- Listener dihentikan pada `onDestroy`, antrean bridge yang menunggu diselesaikan dengan error, dan kegagalan startup tidak melakukan fallback ke HTTP.
+- Bridge membatasi operasi yang diizinkan, jumlah permintaan bersamaan, serta waktu tunggu respons.
+- Halaman pengaturan tidak menghentikan server ketika halaman ditutup.
+
+### Temuan yang perlu ditindaklanjuti
+
+1. Belum ditemukan tes otomatis khusus untuk `BengkelKuServerService` / siklus Android foreground service. Tes `LocalApiServer` menguji listener, tetapi bukan perilaku service Android, notifikasi, Doze, atau proses yang dibunuh sistem.
+2. Status UI saat ini membaca apakah foreground service berjalan. Untuk kesiapan operasional, perlu health-check lokal dari service/endpoint dan status terpisah: service aktif, listener HTTPS siap, serta alamat jaringan tersedia.
+3. Pesan pada UI pairing masih menyebut pertukaran kode jaringan belum aktif, padahal endpoint HTTPS pairing dan bridge `pair_device` sudah ada. UI Client end-to-end untuk discovery, pairing, penyimpanan identitas sertifikat, dan autentikasi belum tampak lengkap.
+4. Workflow Android saat ini menyetel `android:usesCleartextTraffic="true"` secara global. Jalur Client yang diperiksa memakai TLS dan menolak fallback HTTP; izin cleartext global perlu dihapus atau dibatasi setelah semua pemakaian HTTP lain diaudit.
+5. Opsi `allowWifiLock` dan `allowWakeLock` membantu menjaga service, tetapi tidak menjamin router Wi-Fi tetap aktif, perangkat tidak di-reboot, atau firmware STB tidak membunuh service. Perlu uji nyata pada ATB-01.
+6. `onDestroy` menghentikan listener. Ini aman untuk cleanup, tetapi berarti bila Android/firmware menghentikan service, server offline sampai Admin menyalakannya kembali; UI perlu mendeteksi dan memberi pesan yang jelas.
+
+### Langkah kode berikutnya
+
+- Tambahkan status health-check HTTPS yang membedakan service hidup dari listener siap.
+- Tambahkan tes terisolasi untuk serialisasi lifecycle, timeout startup, kegagalan startup, dan cleanup bridge.
+- Lengkapi alur Client pairing TLS end-to-end sebelum mengubah mode aplikasi.
+- Audit dan persempit cleartext global; jangan mengaktifkan transaksi jaringan pada tahap ini.
+- Jalankan uji perangkat fisik: layar mati, aplikasi di-background, Wi-Fi putus/sambung, STB idle, dan reboot.
+
+
 ## Tahap implementasi
 
 ### Tahap 1 — Stabilitas Server di Android STB
@@ -91,9 +124,10 @@ Setelah Client stabil, tambahkan pemindai kamera pada HP. Hasil barcode dikirim 
 
 - [x] Audit awal file server, client connection, pairing, rate limiter, dan workflow APK.
 - [x] Verifikasi satu run CI sukses pada commit yang dicatat di atas.
-- [ ] Audit pemanggil lifecycle Server dan integrasi foreground service.
-- [ ] Audit pembuatan/penyimpanan sertifikat TLS pada Android.
+- [x] Audit lifecycle Server dan integrasi foreground service (temuan di atas; uji perangkat masih terbuka).
+- [x] Audit awal pembuatan/penyimpanan sertifikat TLS pada Android (uji pada STB masih terbuka).
 - [ ] Tes Server dan pairing pada STB fisik.
+- [ ] Tambahkan tes khusus lifecycle foreground service dan status health-check.
 - [ ] Implementasi Client read-only dan tes lintas perangkat.
 - [ ] Implementasi sinkronisasi master data.
 - [ ] Implementasi transaksi setelah gerbang keamanan lulus.
